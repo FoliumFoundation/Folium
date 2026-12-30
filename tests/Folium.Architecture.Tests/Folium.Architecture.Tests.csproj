@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Folium.Architecture.Tests</RootNamespace>
+    <AssemblyName>Folium.Architecture.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../src/Folium.Core/Folium.Core.csproj" />
+    <ProjectReference Include="../../src/Folium.Infrastructure/Folium.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Folium.UI/Folium.UI.csproj" />
+    <ProjectReference Include="$(InnvtFrameworkRoot)/src/Innvt.Framework.Core/Innvt.Framework.Core.csproj" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

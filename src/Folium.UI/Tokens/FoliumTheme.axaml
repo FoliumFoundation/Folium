@@ -1,0 +1,83 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors.
+     Complements Innvt.Framework.Design/Themes/FoliumBrandTokens.axaml with
+     Sovereign Verified Teal & Cryptographic Platinum spatial backdrop and proof-tier brushes. -->
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Dark">
+      <Color x:Key="InnvtAccentColor">#2DD4BF</Color>
+      <Color x:Key="InnvtOnAccentColor">#041A18</Color>
+      <SolidColorBrush x:Key="FoliumCardFillBrush" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="FoliumCardElevatedBrush" Color="#1CFFFFFF" />
+      <SolidColorBrush x:Key="FoliumCardStrokeBrush" Color="#20FFFFFF" />
+      <SolidColorBrush x:Key="FoliumSubtleChipBrush" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="FoliumPeerBrush" Color="#818CF8" />
+      <SolidColorBrush x:Key="FoliumPeerSoftBrush" Color="#24818CF8" />
+      <SolidColorBrush x:Key="FoliumPeerBorderBrush" Color="#5C818CF8" />
+      <SolidColorBrush x:Key="FoliumDraftBrush" Color="#FBBF24" />
+      <SolidColorBrush x:Key="FoliumDraftSoftBrush" Color="#21FBBF24" />
+      <SolidColorBrush x:Key="FoliumDraftBorderBrush" Color="#70FBBF24" />
+      <SolidColorBrush x:Key="FoliumRevokedBrush" Color="#FB7185" />
+      <SolidColorBrush x:Key="FoliumRevokedSoftBrush" Color="#24FB7185" />
+      <SolidColorBrush x:Key="FoliumRevokedBorderBrush" Color="#66FB7185" />
+      <SolidColorBrush x:Key="FoliumPopoverGlassBrush" Color="#F00B1616" />
+      <SolidColorBrush x:Key="FoliumMutedTextBrush" Color="#8CA1A0" />
+      <SolidColorBrush x:Key="FoliumPlatinumTextBrush" Color="#CBD5E1" />
+      <LinearGradientBrush x:Key="FoliumBackdropGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Offset="0.0" Color="#070E0E" />
+        <GradientStop Offset="0.5" Color="#0A1516" />
+        <GradientStop Offset="1.0" Color="#070E10" />
+      </LinearGradientBrush>
+      <RadialGradientBrush x:Key="FoliumOrbTeal" Center="18%,10%" GradientOrigin="18%,10%" RadiusX="44%" RadiusY="44%">
+        <GradientStop Offset="0.0" Color="#262DD4BF" />
+        <GradientStop Offset="1.0" Color="#002DD4BF" />
+      </RadialGradientBrush>
+      <RadialGradientBrush x:Key="FoliumOrbPlatinum" Center="56%,12%" GradientOrigin="56%,12%" RadiusX="40%" RadiusY="40%">
+        <GradientStop Offset="0.0" Color="#1F94A3B8" />
+        <GradientStop Offset="1.0" Color="#0094A3B8" />
+      </RadialGradientBrush>
+      <RadialGradientBrush x:Key="FoliumOrbPeer" Center="86%,86%" GradientOrigin="86%,86%" RadiusX="40%" RadiusY="40%">
+        <GradientStop Offset="0.0" Color="#1C818CF8" />
+        <GradientStop Offset="1.0" Color="#00818CF8" />
+      </RadialGradientBrush>
+    </ResourceDictionary>
+
+    <ResourceDictionary x:Key="Light">
+      <Color x:Key="InnvtAccentColor">#0F766E</Color>
+      <Color x:Key="InnvtOnAccentColor">#FFFFFF</Color>
+      <SolidColorBrush x:Key="FoliumCardFillBrush" Color="#D6FFFFFF" />
+      <SolidColorBrush x:Key="FoliumCardElevatedBrush" Color="#F2FFFFFF" />
+      <SolidColorBrush x:Key="FoliumCardStrokeBrush" Color="#1A0F172A" />
+      <SolidColorBrush x:Key="FoliumSubtleChipBrush" Color="#100F172A" />
+      <SolidColorBrush x:Key="FoliumPeerBrush" Color="#4338CA" />
+      <SolidColorBrush x:Key="FoliumPeerSoftBrush" Color="#184338CA" />
+      <SolidColorBrush x:Key="FoliumPeerBorderBrush" Color="#474338CA" />
+      <SolidColorBrush x:Key="FoliumDraftBrush" Color="#92400E" />
+      <SolidColorBrush x:Key="FoliumDraftSoftBrush" Color="#1792400E" />
+      <SolidColorBrush x:Key="FoliumDraftBorderBrush" Color="#5C92400E" />
+      <SolidColorBrush x:Key="FoliumRevokedBrush" Color="#BE123C" />
+      <SolidColorBrush x:Key="FoliumRevokedSoftBrush" Color="#18BE123C" />
+      <SolidColorBrush x:Key="FoliumRevokedBorderBrush" Color="#4CBE123C" />
+      <SolidColorBrush x:Key="FoliumPopoverGlassBrush" Color="#F5FFFFFF" />
+      <SolidColorBrush x:Key="FoliumMutedTextBrush" Color="#475E5E" />
+      <SolidColorBrush x:Key="FoliumPlatinumTextBrush" Color="#334155" />
+      <LinearGradientBrush x:Key="FoliumBackdropGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Offset="0.0" Color="#F2F7F7" />
+        <GradientStop Offset="0.5" Color="#F8FAFA" />
+        <GradientStop Offset="1.0" Color="#EFF4F6" />
+      </LinearGradientBrush>
+      <RadialGradientBrush x:Key="FoliumOrbTeal" Center="18%,10%" GradientOrigin="18%,10%" RadiusX="44%" RadiusY="44%">
+        <GradientStop Offset="0.0" Color="#1C0F766E" />
+        <GradientStop Offset="1.0" Color="#000F766E" />
+      </RadialGradientBrush>
+      <RadialGradientBrush x:Key="FoliumOrbPlatinum" Center="56%,12%" GradientOrigin="56%,12%" RadiusX="40%" RadiusY="40%">
+        <GradientStop Offset="0.0" Color="#14334155" />
+        <GradientStop Offset="1.0" Color="#00334155" />
+      </RadialGradientBrush>
+      <RadialGradientBrush x:Key="FoliumOrbPeer" Center="86%,86%" GradientOrigin="86%,86%" RadiusX="40%" RadiusY="40%">
+        <GradientStop Offset="0.0" Color="#124338CA" />
+        <GradientStop Offset="1.0" Color="#004338CA" />
+      </RadialGradientBrush>
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

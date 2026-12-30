@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Folium.Desktop</RootNamespace>
+    <AssemblyName>Folium.Desktop</AssemblyName>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">osx-arm64</RuntimeIdentifier>
+    <SupportedOSPlatformVersion Condition="('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'win-arm64') And '$(SupportedOSPlatformVersion)' == ''">10.0.19041.0</SupportedOSPlatformVersion>
+    <ApplicationId>com.folium.app</ApplicationId>
+    <AppHostDotNetSearch>AppLocal</AppHostDotNetSearch>
+  </PropertyGroup>
+  <Import Project="$(InnvtFrameworkRoot)/eng/SqlCipher.Native.targets"
+          Condition="'$(FoliumCrossRidStageWithoutNativeSqlCipher)' != 'true' Or '$(RuntimeIdentifier)' == 'osx-arm64' Or '$(RuntimeIdentifier)' == 'osx-x64'" />
+  <Import Project="$(InnvtFrameworkRoot)/eng/Ava.Native.targets" />
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Folium.Core/Folium.Core.csproj" />
+    <ProjectReference Include="../Folium.Infrastructure/Folium.Infrastructure.csproj" />
+    <ProjectReference Include="../Folium.UI/Folium.UI.csproj" />
+    <ProjectReference Include="$(InnvtFrameworkRoot)/src/Innvt.Framework.Avalonia/Innvt.Framework.Avalonia.csproj" />
+    <ProjectReference Include="$(InnvtFrameworkRoot)/src/Innvt.Framework.Avalonia.Desktop/Innvt.Framework.Avalonia.Desktop.csproj" />
+  </ItemGroup>
+</Project>

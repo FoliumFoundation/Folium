@@ -1,0 +1,161 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fw="using:Innvt.Framework.Avalonia.Controls"
+             xmlns:views="using:Folium.UI.Views"
+             x:Class="Folium.UI.Views.MainShellView">
+  <!-- Sovereign Verified Teal & Cryptographic Platinum Glassmorphism spatial backdrop -->
+  <Grid Background="{DynamicResource FoliumBackdropGradient}">
+    <Border Background="{DynamicResource FoliumOrbTeal}" IsHitTestVisible="False" />
+    <Border Background="{DynamicResource FoliumOrbPlatinum}" IsHitTestVisible="False" />
+    <Border Background="{DynamicResource FoliumOrbPeer}" IsHitTestVisible="False" />
+
+    <!-- Canonical InnvtSpatialShell — ZERO local shell forks! -->
+    <fw:InnvtSpatialShell x:Name="SpatialShell"
+                          Margin="10"
+                          AppName="Folium"
+                          AppIconId="shield"
+                          ActiveSectionTitle="{Binding ActiveSectionTitle}"
+                          ActiveNavId="{Binding ActiveNavId, Mode=TwoWay}"
+                          PrimaryNavHeader="WORKSPACE"
+                          PrimaryNavItems="{Binding PrimaryNavItems}"
+                          CollectionsTitle="CURATED VIEWS"
+                          CollectionItems="{Binding CollectionItems}"
+                          SearchPlaceholder="Search credentials, issuer DIDs, SHA-256 hashes…"
+                          SearchCommand="{Binding ToggleSearchPaletteCommand}"
+                          AskAvaLabel="Ask Ava"
+                          AskAvaBadge="Indic+50"
+                          ShowAskAva="True"
+                          AskAvaCommand="{Binding ToggleAskAvaCommand}"
+                          IsAskAvaActive="{Binding IsAskAvaOpen, Mode=OneWay}"
+                          SettingsLabel="Key Vault &amp; Recovery"
+                          SettingsCommand="{Binding OpenSettingsCommand}"
+                          IsSettingsActive="{Binding IsSettingsActive, Mode=OneWay}"
+                          WorkspaceName="Ananya Krishnan"
+                          WorkspaceStatus="did:key · Offline"
+                          WorkspaceInitials="AK"
+                          WorkspaceCommand="{Binding OpenSettingsCommand}"
+                          IsSolid="{Binding IsSolidGlass}"
+                          ShowSimulatedTrafficLights="{Binding ShowSimulatedTrafficLights}"
+                          ReserveMacOsTrafficLightInset="False"
+                          ShellCornerRadius="20">
+      <fw:InnvtSpatialShell.TopActions>
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="subtle compact"
+                  Content="Verify QR"
+                  Command="{Binding OpenEnterpriseDeskCommand}"
+                  IsVisible="{Binding !IsCompactViewport}"
+                  AutomationProperties.Name="Verify Candidate QR Pass"
+                  AutomationProperties.HelpText="Open Enterprise Hiring and Dual-Key Shotokan Belt Offline Verification Desk" />
+          <Button Classes="subtle compact"
+                  Content="{Binding ThemeToggleLabel}"
+                  Command="{Binding ToggleThemeCommand}"
+                  MinWidth="54"
+                  AutomationProperties.Name="Toggle Dark and Light Folium Theme"
+                  AutomationProperties.HelpText="Switch between Sovereign Obsidian-Teal Dark and Ledger White Light themes" />
+          <Button Classes="primary compact"
+                  Content="+ Share QR"
+                  Command="{Binding OpenSelectiveShareCommand}"
+                  IsVisible="{Binding !IsCompactViewport}"
+                  AutomationProperties.Name="Open Selective-Disclosure Share QR Sheet"
+                  AutomationProperties.HelpText="Generate a minimal selective-disclosure Ed25519 QR presentation" />
+        </StackPanel>
+      </fw:InnvtSpatialShell.TopActions>
+
+      <fw:InnvtSpatialShell.MainContent>
+        <Grid FlowDirection="{Binding ActiveFlowDirection}">
+          <views:PortfolioHomeView IsVisible="{Binding IsPortfolioVisible}" />
+          <views:ProofInspectorView IsVisible="{Binding IsInspectorVisible}" />
+          <views:SelectiveShareView IsVisible="{Binding IsShareVisible}" />
+          <views:TrustGraphView IsVisible="{Binding IsTrustGraphVisible}" />
+          <views:EnterpriseDeskView IsVisible="{Binding IsEnterpriseVisible}" />
+          <views:KeyVaultSettingsView IsVisible="{Binding IsVaultVisible}" />
+
+          <!-- Quick-Search & Credential Jump Palette (Cmd/Ctrl+K or Search Pill) -->
+          <Border Classes="folium-popover"
+                  IsVisible="{Binding IsSearchPaletteOpen}"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Top"
+                  Width="520"
+                  MaxHeight="420"
+                  Margin="16,12,16,16"
+                  AutomationProperties.Name="Quick Search Credentials Palette">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox x:Name="QuickSearchInput"
+                         Text="{Binding SearchQuery}"
+                         PlaceholderText="Filter by title, issuer DID, credential ID, or SHA-256…"
+                         AutomationProperties.Name="Quick Search Credentials Input"
+                         MinHeight="34" Padding="10,6" />
+                <Button Grid.Column="1" Classes="subtle icon-only" Content="✕"
+                        Command="{Binding ToggleSearchPaletteCommand}"
+                        AutomationProperties.Name="Close Quick Search Palette" MinWidth="30" MinHeight="30" />
+              </Grid>
+              <TextBlock Text="Shortcuts: ⌘/Ctrl+1–5 Sections · ⌘/Ctrl+, Vault · ⌘/Ctrl+K Search · ⌘/Ctrl+Shift+A Ask Ava · Esc Close"
+                         FontSize="10.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+              <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding FilteredPortfolioCredentials}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Classes="folium-card-button"
+                              Margin="0,0,0,6"
+                              Command="{Binding DataContext.OpenSearchResultCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                              CommandParameter="{Binding}"
+                              AutomationProperties.Name="{Binding Title}">
+                        <Border Classes="folium-card-compact">
+                          <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding IssuerName}" FontSize="11" Foreground="{DynamicResource FoliumMutedTextBrush}" />
+                          </StackPanel>
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
+
+          <!-- Floating Ask Ava Local Portfolio Curator Drawer -->
+          <Border Classes="folium-popover"
+                  IsVisible="{Binding IsAskAvaOpen}"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom"
+                  MaxWidth="380"
+                  Margin="14,16,14,70"
+                  AutomationProperties.Name="Ask Ava Local Portfolio Curator Drawer">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <Border Width="24" Height="24" CornerRadius="8" Margin="0,0,8,0"
+                        Background="{DynamicResource InnvtAccentSoftBrush}"
+                        VerticalAlignment="Center">
+                  <ContentControl x:Name="AskAvaDrawerMarkHost" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="1">
+                  <TextBlock x:Name="AskAvaDrawerTitle" Text="Ask Ava · Local Proof Curator" FontSize="13" FontWeight="SemiBold" />
+                  <TextBlock Text="MemKernel U &gt; T &gt; A · Zero Raw-PII Egress" FontSize="11" Opacity="0.72" />
+                </StackPanel>
+                <Button Grid.Column="2" Classes="subtle icon-only" Content="✕"
+                        Command="{Binding ToggleAskAvaCommand}"
+                        AutomationProperties.Name="Close Ask Ava Drawer" MinWidth="28" MinHeight="28" />
+              </Grid>
+              <Border Classes="folium-card-compact">
+                <TextBlock Text="{Binding AskAvaResponse}" FontSize="12.5" TextWrapping="Wrap" />
+              </Border>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Text="{Binding AskAvaPrompt}"
+                         PlaceholderText="Paste target role to curate verified [T] proofs…"
+                         AutomationProperties.Name="Ask Ava Portfolio Curation Input"
+                         MinHeight="34" Padding="10,6" />
+                <Button Grid.Column="1" Classes="primary" Content="Curate"
+                        Command="{Binding SendAskAvaCommand}"
+                        AutomationProperties.Name="Run Local Portfolio Curation" />
+              </Grid>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </fw:InnvtSpatialShell.MainContent>
+    </fw:InnvtSpatialShell>
+  </Grid>
+</UserControl>

@@ -1,0 +1,40 @@
+name: folium
+base: core24
+version: '0.1.0'
+summary: Global ID & Genuine Portfolio — built on verified proof, not claims
+description: |
+  Folium (com.folium.app) is a local-first Global ID, Genuine Portfolio, and
+  Enterprise Issuer & Hiring Verification Desk built on W3C Verifiable
+  Credentials 2.0, OpenBadges 3.0, RFC 8032 Ed25519, and minimal selective
+  disclosure. Supports all 22 Eighth Schedule Indian languages plus English
+  (including live RTL Urdu, Kashmiri, and Sindhi), powered locally by Ava Core +
+  MemKernel (U > T > A) and AES-256 SQLCipher with 100% offline verification.
+
+grade: devel
+confinement: strict
+
+architectures:
+  - build-on: [amd64]
+    build-for: [amd64]
+  - build-on: [arm64]
+    build-for: [arm64]
+
+apps:
+  folium:
+    command: bin/Folium.Desktop
+    extensions: [gnome]
+    plugs:
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - home
+      - network
+
+parts:
+  folium-app:
+    plugin: dump
+    source: .artifacts-snap/publish-linux
+    organize:
+      '*': bin/

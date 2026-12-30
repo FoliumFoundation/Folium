@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+    <_FoliumFrameworkRoot Condition="'$(InnvtFrameworkRoot)' != ''">$(InnvtFrameworkRoot)</_FoliumFrameworkRoot>
+    <_FoliumFrameworkRoot Condition="'$(_FoliumFrameworkRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../Framework'))</_FoliumFrameworkRoot>
+  </PropertyGroup>
+  <Import Project="$(_FoliumFrameworkRoot)/eng/Packages.props" />
+</Project>

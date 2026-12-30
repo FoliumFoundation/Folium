@@ -1,0 +1,105 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Folium.UI.Views.KeyVaultSettingsView">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="14" Margin="4,0,4,16">
+
+      <!-- Left: Sovereign Global ID Custody & Recovery Kit (D07 / S01) -->
+      <Border Classes="folium-card">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Sovereign Global ID &amp; Hardware Key Custody" FontSize="17" FontWeight="SemiBold" />
+          <TextBlock Text="Private Ed25519 keys stay sealed inside local encrypted SQLCipher AES-256 vault &amp; signed platform key custody — zero legacy macOS Keychain prompts, never uploaded to cloud servers."
+                     FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+
+          <Border Classes="folium-card-verified">
+            <StackPanel Spacing="4">
+              <TextBlock Text="ACTIVE GLOBAL ID (W3C DID:KEY · ED25519)" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
+              <TextBlock Text="{Binding HolderProfile.DidUri}" FontSize="11.5" FontFamily="JetBrains Mono, Menlo, monospace" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="folium-card-compact">
+            <StackPanel Spacing="8">
+              <TextBlock Text="24-WORD OFFLINE RECOVERY KIT (CHECKSUMMED + 2-OF-3 SHAMIR READY)" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumDraftBrush}" />
+              <TextBlock Text="{Binding RecoveryPhrasePreview}" FontSize="11" FontFamily="JetBrains Mono, Menlo, monospace"
+                         Foreground="{DynamicResource FoliumPlatinumTextBrush}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding ShamirVerificationStatus}" FontSize="11.5"
+                         Foreground="{DynamicResource InnvtBrandAccentTextBrush}" TextWrapping="Wrap" />
+              <Button Classes="primary compact" Content="Verify 2-of-3 Shamir Recovery Kit Offline"
+                      Command="{Binding VerifyShamirRecoveryKitCommand}" HorizontalAlignment="Left"
+                      AutomationProperties.Name="Verify 2-of-3 Shamir Recovery Kit Offline" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+
+      <!-- Right: Privacy Policy [U], Ava Core Local AI & 22 Indian Languages -->
+      <Border Grid.Column="1" Classes="folium-card">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Privacy Policy [U], Ava Core AI &amp; 22 Languages" FontSize="17" FontWeight="SemiBold" />
+          <TextBlock Text="Signature-preserving offline translation across 22 Eighth Schedule Indian languages + English (incl. live RTL Urdu, Kashmiri &amp; Sindhi)."
+                     FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+
+          <Border Classes="folium-card-compact">
+            <StackPanel Spacing="8">
+              <TextBlock Text="Air-Gapped Offline Wallet &amp; Spatial Surface" FontSize="13.5" FontWeight="SemiBold" />
+              <TextBlock Text="Zero raw-PII cloud egress · Local Ava Core Indic OCR outputs quarantined strictly as [A] drafts."
+                         FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+              <WrapPanel Orientation="Horizontal">
+                <CheckBox IsChecked="{Binding IsAirGappedOfflineOnly}"
+                          Content="Air-Gapped Offline Only"
+                          Margin="0,0,12,4"
+                          AutomationProperties.Name="Toggle Air-Gapped Offline Wallet Mode" />
+                <Button Classes="subtle compact" Content="{Binding GlassMaterialLabel}"
+                        Command="{Binding ToggleGlassMaterialCommand}" Margin="0,0,0,4"
+                        AutomationProperties.Name="Toggle Frosted Glass vs Solid Surface Material" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="folium-card-compact">
+            <StackPanel Spacing="8">
+              <TextBlock Text="ACTIVE LANGUAGE &amp; LIVE RTL SCRIPT DIRECTION" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
+              <TextBlock Text="{Binding ActiveLanguageDisplay}" FontSize="14" FontWeight="SemiBold" />
+              <WrapPanel Orientation="Horizontal">
+                <Button Classes="subtle compact" Content="English" Margin="0,0,6,6"
+                        Command="{Binding SwitchLanguageCommand}" CommandParameter="en-IN"
+                        AutomationProperties.Name="Switch UI Language to English" />
+                <Button Classes="subtle compact" Content="हिन्दी" Margin="0,0,6,6"
+                        Command="{Binding SwitchLanguageCommand}" CommandParameter="hi-IN"
+                        AutomationProperties.Name="Switch UI Language to Hindi" />
+                <Button Classes="subtle compact" Content="മലയാളം" Margin="0,0,6,6"
+                        Command="{Binding SwitchLanguageCommand}" CommandParameter="ml-IN"
+                        AutomationProperties.Name="Switch UI Language to Malayalam" />
+                <Button Classes="subtle compact" Content="தமிழ்" Margin="0,0,6,6"
+                        Command="{Binding SwitchLanguageCommand}" CommandParameter="ta-IN"
+                        AutomationProperties.Name="Switch UI Language to Tamil" />
+                <Button Classes="subtle compact" Content="اردو (RTL)" Margin="0,0,6,6"
+                        Command="{Binding SwitchLanguageCommand}" CommandParameter="ur-IN"
+                        AutomationProperties.Name="Switch UI Language to Right-to-Left Urdu" />
+                <Button Classes="subtle compact" Content="کٲشُر (RTL)" Margin="0,0,6,6"
+                        Command="{Binding SwitchLanguageCommand}" CommandParameter="ks-IN"
+                        AutomationProperties.Name="Switch UI Language to Right-to-Left Kashmiri" />
+                <Button Classes="subtle compact" Content="سنڌي (RTL)" Margin="0,0,0,6"
+                        Command="{Binding SwitchLanguageCommand}" CommandParameter="sd-IN"
+                        AutomationProperties.Name="Switch UI Language to Right-to-Left Sindhi" />
+              </WrapPanel>
+              <ComboBox ItemsSource="{Binding AvailableLanguages}"
+                        SelectedItem="{Binding SelectedLanguageItem}"
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Select from all 22 Indian Scheduled Languages and English">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding NativeName}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </ScrollViewer>
+</UserControl>

@@ -1,0 +1,29 @@
+{
+  "packId": "in-22-languages-global-v1",
+  "name": "India 22 Scheduled Languages + Global English",
+  "languages": [
+    { "code": "en-IN", "englishName": "English", "nativeName": "English", "script": "Latn", "isRtl": false, "track": "global" },
+    { "code": "hi-IN", "englishName": "Hindi", "nativeName": "हिन्दी", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "ml-IN", "englishName": "Malayalam", "nativeName": "മലയാളം", "script": "Mlym", "isRtl": false, "track": "indic" },
+    { "code": "ta-IN", "englishName": "Tamil", "nativeName": "தமிழ்", "script": "Taml", "isRtl": false, "track": "indic" },
+    { "code": "te-IN", "englishName": "Telugu", "nativeName": "తెలుగు", "script": "Telu", "isRtl": false, "track": "indic" },
+    { "code": "kn-IN", "englishName": "Kannada", "nativeName": "ಕನ್ನಡ", "script": "Knda", "isRtl": false, "track": "indic" },
+    { "code": "bn-IN", "englishName": "Bengali", "nativeName": "বাংলা", "script": "Beng", "isRtl": false, "track": "indic" },
+    { "code": "mr-IN", "englishName": "Marathi", "nativeName": "मराठी", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "gu-IN", "englishName": "Gujarati", "nativeName": "ગુજરાતી", "script": "Gujr", "isRtl": false, "track": "indic" },
+    { "code": "pa-IN", "englishName": "Punjabi", "nativeName": "ਪੰਜਾਬੀ", "script": "Guru", "isRtl": false, "track": "indic" },
+    { "code": "or-IN", "englishName": "Odia", "nativeName": "ଓଡ଼ିଆ", "script": "Orya", "isRtl": false, "track": "indic" },
+    { "code": "as-IN", "englishName": "Assamese", "nativeName": "অসমীয়া", "script": "Beng", "isRtl": false, "track": "indic" },
+    { "code": "ur-IN", "englishName": "Urdu", "nativeName": "اردو", "script": "Arab", "isRtl": true, "track": "indic" },
+    { "code": "ks-IN", "englishName": "Kashmiri", "nativeName": "کٲشُر", "script": "Arab", "isRtl": true, "track": "indic" },
+    { "code": "sd-IN", "englishName": "Sindhi", "nativeName": "سنڌي", "script": "Arab", "isRtl": true, "track": "indic" },
+    { "code": "sa-IN", "englishName": "Sanskrit", "nativeName": "संस्कृतम्", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "ne-IN", "englishName": "Nepali", "nativeName": "नेपाली", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "kok-IN", "englishName": "Konkani", "nativeName": "कोंकणी", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "mai-IN", "englishName": "Maithili", "nativeName": "मैथिली", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "doi-IN", "englishName": "Dogri", "nativeName": "डोगरी", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "brx-IN", "englishName": "Bodo", "nativeName": "बड़ो", "script": "Deva", "isRtl": false, "track": "indic" },
+    { "code": "mni-IN", "englishName": "Manipuri", "nativeName": "মৈতৈলোন্", "script": "Mtei", "isRtl": false, "track": "indic" },
+    { "code": "sat-IN", "englishName": "Santali", "nativeName": "ᱥᱟᱱᱛᱟᱲᱤ", "script": "Olck", "isRtl": false, "track": "indic" }
+  ]
+}

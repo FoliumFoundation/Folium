@@ -1,0 +1,23 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Folium.UI.FoliumApp"
+             Name="Folium"
+             RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://Innvt.Framework.Design/Themes/DesignTokens.axaml" />
+        <ResourceInclude Source="avares://Innvt.Framework.Design/Themes/FoliumBrandTokens.axaml" />
+        <ResourceInclude Source="avares://Folium.UI/Tokens/FoliumTheme.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Innvt.Framework.Design/Themes/InnvtTheme.axaml" />
+    <StyleInclude Source="avares://Innvt.Framework.Avalonia/Themes/InnvtSpatialShell.axaml" />
+    <StyleInclude Source="avares://Folium.UI/Tokens/FoliumStyles.axaml" />
+  </Application.Styles>
+</Application>

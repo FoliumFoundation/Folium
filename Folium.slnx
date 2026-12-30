@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Folium.Core/Folium.Core.csproj" />
+    <Project Path="src/Folium.Infrastructure/Folium.Infrastructure.csproj" />
+    <Project Path="src/Folium.UI/Folium.UI.csproj" />
+    <Project Path="src/Folium.Desktop/Folium.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Folium.Architecture.Tests/Folium.Architecture.Tests.csproj" />
+    <Project Path="tests/Folium.Core.Tests/Folium.Core.Tests.csproj" />
+    <Project Path="tests/Folium.UI.Tests/Folium.UI.Tests.csproj" />
+  </Folder>
+</Solution>

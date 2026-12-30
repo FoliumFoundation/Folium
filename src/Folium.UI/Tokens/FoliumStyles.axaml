@@ -1,0 +1,115 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<Styles xmlns="https://github.com/avaloniaui">
+  <!-- Unified Spatial Glassmorphism v3 Cards & Cryptographic Proof-Tier Surfaces -->
+  <Style Selector="Border.folium-card">
+    <Setter Property="Background" Value="{DynamicResource FoliumCardFillBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumCardStrokeBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Padding" Value="16" />
+  </Style>
+  <Style Selector="Border.folium-card-compact">
+    <Setter Property="Background" Value="{DynamicResource FoliumCardElevatedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumCardStrokeBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Padding" Value="12" />
+  </Style>
+  <Style Selector="Border.folium-card-verified">
+    <Setter Property="Background" Value="{DynamicResource InnvtAccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InnvtAccentBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="14" />
+  </Style>
+  <Style Selector="Border.folium-card-peer">
+    <Setter Property="Background" Value="{DynamicResource FoliumPeerSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumPeerBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="14" />
+  </Style>
+  <Style Selector="Border.folium-card-draft">
+    <Setter Property="Background" Value="{DynamicResource FoliumDraftSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumDraftBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="14" />
+  </Style>
+  <Style Selector="Border.folium-card-revoked">
+    <Setter Property="Background" Value="{DynamicResource FoliumRevokedSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumRevokedBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="14" />
+  </Style>
+  <Style Selector="Border.folium-chip">
+    <Setter Property="Background" Value="{DynamicResource FoliumSubtleChipBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumCardStrokeBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Border.folium-chip-teal">
+    <Setter Property="Background" Value="{DynamicResource InnvtAccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InnvtAccentBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Border.folium-chip-platinum">
+    <Setter Property="Background" Value="{DynamicResource InnvtBrandSecondarySoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InnvtBrandSecondaryBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Border.folium-chip-peer">
+    <Setter Property="Background" Value="{DynamicResource FoliumPeerSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumPeerBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Border.folium-chip-draft">
+    <Setter Property="Background" Value="{DynamicResource FoliumDraftSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumDraftBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Border.folium-chip-revoked">
+    <Setter Property="Background" Value="{DynamicResource FoliumRevokedSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FoliumRevokedBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Border.folium-popover">
+    <Setter Property="Background" Value="{DynamicResource FoliumPopoverGlassBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InnvtAccentBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1.2" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Padding" Value="18" />
+    <Setter Property="BoxShadow" Value="{DynamicResource InnvtCardShadow}" />
+  </Style>
+  <Style Selector="Button.folium-card-button">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.folium-card-button:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Opacity" Value="0.96" />
+  </Style>
+  <Style Selector="Button.folium-card-button:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Opacity" Value="0.9" />
+  </Style>
+</Styles>

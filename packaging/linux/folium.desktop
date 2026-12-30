@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Folium
+GenericName=Global ID & Genuine Portfolio
+Comment=Global ID & Genuine Portfolio — built on verified proof, not claims.
+Exec=folium %u
+Icon=${SNAP}/meta/gui/folium.png
+Terminal=false
+Categories=Utility;Office;Security;
+MimeType=x-scheme-handler/folium;
+StartupWMClass=Folium.Desktop
+Keywords=DID;Ed25519;VerifiableCredentials;Portfolio;Identity;

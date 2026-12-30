@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Folium / Innvt contributors. -->
+<Project>
+  <Target Name="FoliumPinOfflineRuntimePack"
+          BeforeTargets="ProcessFrameworkReferences"
+          Condition="'$(FoliumOfflineRuntimePackVersion)' != ''">
+    <ItemGroup>
+      <KnownFrameworkReference Update="Microsoft.NETCore.App"
+                               Condition="'%(KnownFrameworkReference.TargetFramework)' == 'net10.0'"
+                               LatestRuntimeFrameworkVersion="$(FoliumOfflineRuntimePackVersion)" />
+      <KnownFrameworkReference Update="Microsoft.AspNetCore.App"
+                               Condition="'%(KnownFrameworkReference.TargetFramework)' == 'net10.0'"
+                               LatestRuntimeFrameworkVersion="$(FoliumOfflineRuntimePackVersion)" />
+    </ItemGroup>
+  </Target>
+</Project>

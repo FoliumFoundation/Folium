@@ -9,9 +9,12 @@ using Folium.Core.Domain;
 using Folium.Core.Services;
 using Folium.Infrastructure.AI;
 using Folium.Infrastructure.Memory;
+using Folium.Infrastructure.Onboarding;
 using Folium.Infrastructure.Storage;
+using Innvt.Framework.Abstractions.Onboarding;
 using Innvt.Framework.AI.Abstractions;
 using Innvt.Framework.AI.Ava;
+using Innvt.Framework.Contracts.Crypto;
 using Microsoft.Data.Sqlite;
 
 namespace Folium.Core.Tests;
@@ -259,6 +262,17 @@ public sealed class FoliumCoreAndVaultTests
             var ftsHits = await vault.SearchCredentialsAsync("Godha", ct: ct);
             Assert.Single(ftsHits);
             Assert.Equal("vc-godha-rifle-2026", ftsHits[0].CredentialId);
+
+            // SnV Tier-2: Verify Argon2id KDF sidecar metadata (64 MiB, t=3, p=1) and reopen with same passphrase
+            Assert.True(File.Exists(vault.KdfMetadataPath));
+            var kdfJson = File.ReadAllText(vault.KdfMetadataPath, Encoding.UTF8);
+            Assert.Contains("argon2id", kdfJson, StringComparison.Ordinal);
+            Assert.Contains("65536", kdfJson, StringComparison.Ordinal);
+
+            var reopenedVault = new FoliumVaultStore(dbPath, "sovereign-test-passphrase-2026");
+            var reopenedId = await reopenedVault.LoadPrimaryIdentityAsync(ct);
+            Assert.NotNull(reopenedId);
+            Assert.Equal(fixture.HolderProfile.DidUri, reopenedId!.DidUri);
 
             // Opening the same encrypted vault with a wrong passphrase MUST fail with SqliteException
             var wrongVault = new FoliumVaultStore(dbPath, "wrong-passphrase-attacker");
@@ -827,6 +841,104 @@ public sealed class FoliumCoreAndVaultTests
         {
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Wave33_ZeroFlash_StartupGate_Onboarding_BackupChoice_And_Cnsa2_PqcBackup_Work_EndToEnd()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-wave33-core-{Guid.NewGuid():N}");
+        var stateDir = Path.Combine(tempRoot, "state");
+        var customBackupRoot = Path.Combine(tempRoot, "custom-drive");
+        Directory.CreateDirectory(stateDir);
+        Directory.CreateDirectory(customBackupRoot);
+
+        try
+        {
+            // 1. FirstRun persists across repeated evaluations (never auto-dismisses!)
+            var c1 = new FoliumOnboardingCoordinator(stateDir, currentAppVersion: "0.1.0");
+            Assert.Equal(FoliumStartupPhase.FirstRun, c1.EvaluateStartupPhase());
+            Assert.Equal(FoliumStartupPhase.FirstRun, c1.EvaluateStartupPhase());
+
+            // Verify all 6 WhatsApp-style backup choices + Innvt One Coming Soon non-persisted guard
+            var locations = c1.DetectBackupLocations();
+            Assert.Equal(6, locations.Count);
+            Assert.Contains(locations, l => l.Provider == InnvtBackupProvider.LocalOnly && l.IsDetected);
+            Assert.Contains(locations, l => l.Provider == InnvtBackupProvider.AppleICloudDrive);
+            Assert.Contains(locations, l => l.Provider == InnvtBackupProvider.GoogleDrive);
+            Assert.Contains(locations, l => l.Provider == InnvtBackupProvider.OneDrive);
+            Assert.Contains(locations, l => l.Provider == InnvtBackupProvider.CustomFolder && l.IsDetected);
+            Assert.Contains(locations, l => l.Provider == InnvtBackupProvider.InnvtOneFuture && l.IsComingSoon && !l.IsDetected);
+
+            Assert.Throws<ArgumentException>(() =>
+                c1.CompleteOnboarding(InnvtBackupProvider.InnvtOneFuture, null, InnvtBackupCadence.Daily));
+
+            // 2. Complete onboarding with CustomFolder + Daily cadence -> Ready on returning 0.1.0 launch
+            c1.CompleteOnboarding(InnvtBackupProvider.CustomFolder, customBackupRoot, InnvtBackupCadence.Daily);
+            Assert.Equal(FoliumStartupPhase.Ready, c1.EvaluateStartupPhase());
+
+            var cReturning = new FoliumOnboardingCoordinator(stateDir, currentAppVersion: "0.1.0");
+            Assert.Equal(FoliumStartupPhase.Ready, cReturning.EvaluateStartupPhase());
+            Assert.Equal(InnvtBackupProvider.CustomFolder, cReturning.CurrentState.BackupProvider);
+            Assert.Equal(customBackupRoot, cReturning.CurrentState.BackupCustomPath);
+
+            // 3. Version bump to 0.2.0 triggers UpdateWhatsNew ONCE, then Ready on subsequent launches
+            var cUpdate = new FoliumOnboardingCoordinator(stateDir, currentAppVersion: "0.2.0");
+            Assert.Equal(FoliumStartupPhase.UpdateWhatsNew, cUpdate.EvaluateStartupPhase());
+            cUpdate.MarkWhatsNewSeen();
+            Assert.Equal(FoliumStartupPhase.Ready, cUpdate.EvaluateStartupPhase());
+            var cAfterUpdate = new FoliumOnboardingCoordinator(stateDir, currentAppVersion: "0.2.0");
+            Assert.Equal(FoliumStartupPhase.Ready, cAfterUpdate.EvaluateStartupPhase());
+
+            // 4. CNSA 2.0 INNVTKE1 (ML-KEM-1024 + HKDF-SHA-512 + AES-256-GCM) + ML-DSA-87 encrypted backup round-trip & tamper rejection
+            var engine = new FoliumCredentialEngine();
+            var fixture = FoliumSampleWorkspaceFixture.CreateDeterministic(engine);
+            var crypto = cAfterUpdate.BackupService.CryptoProvider;
+            var kemKeys = crypto.GenerateMlKem1024KeyPair();
+            var dsaKeys = crypto.GenerateSigningKeyPair(InnvtPqcSignatureAlgorithm.MlDsa87);
+
+            var payload = new FoliumVaultBackupPayload(
+                Schema: FoliumPqcBackupService.PayloadSchema,
+                AppVersion: "0.2.0",
+                HolderDid: fixture.HolderProfile.DidUri,
+                HolderDisplayName: fixture.HolderProfile.DisplayName,
+                Credentials: fixture.HolderCredentials,
+                DisclosurePolicy: SelectiveDisclosurePolicy.CreateMinimalDefault(),
+                BackupDestinationSummary: cAfterUpdate.BackupDestinationSummary,
+                ExportedAtUtc: DateTimeOffset.UtcNow.ToString("O"));
+
+            var receipt = cAfterUpdate.RunEncryptedBackupSnapshot(payload, kemKeys.PublicKey, dsaKeys.PrivateKey);
+            Assert.True(File.Exists(receipt.ArchiveFilePath));
+            Assert.True(File.Exists(receipt.ManifestFilePath));
+            Assert.StartsWith(customBackupRoot, receipt.ArchiveFilePath, StringComparison.Ordinal);
+
+            var loadedArchive = FoliumPqcBackupService.DeserializeArchive(File.ReadAllText(receipt.ArchiveFilePath, Encoding.UTF8));
+            Assert.True(cAfterUpdate.BackupService.TryOpenAndVerifyBackup(
+                loadedArchive, kemKeys.PrivateKey, dsaKeys.PublicKey, out var restored, out var err), err);
+            Assert.NotNull(restored);
+            Assert.Equal(fixture.HolderProfile.DidUri, restored!.HolderDid);
+            Assert.Equal(fixture.HolderCredentials.Length, restored.Credentials.Length);
+
+            // 1-byte ciphertext tamper MUST fail closed BEFORE decapsulation
+            var rawEnv = Convert.FromBase64String(loadedArchive.EnvelopeBase64);
+            rawEnv[^1] ^= 0x01;
+            var tamperedArchive = loadedArchive with { EnvelopeBase64 = Convert.ToBase64String(rawEnv) };
+            Assert.False(cAfterUpdate.BackupService.TryOpenAndVerifyBackup(
+                tamperedArchive, kemKeys.PrivateKey, dsaKeys.PublicKey, out _, out var tamperReason));
+            Assert.Equal("ciphertext_sha512_mismatch", tamperReason);
+
+            // Tampering ML-DSA-87 signature with matching SHA-512 MUST fail closed on ML-DSA-87
+            var rawSig = Convert.FromBase64String(loadedArchive.SignatureBase64);
+            rawSig[0] ^= 0x01;
+            var tamperedSigArchive = loadedArchive with { SignatureBase64 = Convert.ToBase64String(rawSig) };
+            Assert.False(cAfterUpdate.BackupService.TryOpenAndVerifyBackup(
+                tamperedSigArchive, kemKeys.PrivateKey, dsaKeys.PublicKey, out _, out var sigReason));
+            Assert.Equal("mldsa87_signature_invalid", sigReason);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
         }
     }
 }

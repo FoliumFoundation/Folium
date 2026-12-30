@@ -90,8 +90,11 @@ echo "[1/6] Publishing Folium.Desktop (Release, osx-arm64, self-contained, singl
     -p:CustomAfterMicrosoftCommonTargets="${APP_ROOT}/eng/OfflineRuntimePack.targets" \
     -p:InnvtBuildArtifactsBase="${ARTIFACTS_BASE}" \
     -p:PublishSingleFile=false \
-    -p:IncludeNativeLibrariesForSelfExtract=false
+    -p:IncludeNativeLibrariesForSelfExtract=false \
+    -p:DebugType=none \
+    -p:DebugSymbols=false
 )
+find "${PUBLISH_DIR}" -type f -name '*.pdb' -delete
 
 echo "[2/6] Assembling Folium.app bundle structure & third-party notices..."
 APP_BUNDLE="${OUTPUT_DIR}/Folium.app"

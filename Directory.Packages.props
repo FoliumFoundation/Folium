@@ -9,12 +9,13 @@
     <_FoliumFrameworkRoot Condition="'$(_FoliumFrameworkRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../Framework'))</_FoliumFrameworkRoot>
   </PropertyGroup>
   <Import Project="$(_FoliumFrameworkRoot)/eng/Packages.props"
-          Condition="Exists('$(_FoliumFrameworkRoot)/eng/Packages.props')" />
-  <!-- Standalone Public OSS package & CVE-patched transitive pins when sibling Framework/ is absent -->
-  <ItemGroup Condition="!Exists('$(_FoliumFrameworkRoot)/eng/Packages.props')">
+          Condition="'$(InnvtFrameworkMode)' != 'OpenSource' And Exists('$(_FoliumFrameworkRoot)/eng/Packages.props')" />
+  <!-- Standalone Public OSS package & CVE-patched transitive pins when OpenSource mode or sibling Framework/ is absent -->
+  <ItemGroup Condition="'$(InnvtFrameworkMode)' == 'OpenSource' Or !Exists('$(_FoliumFrameworkRoot)/eng/Packages.props')">
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Innvt.Framework.Contracts" Version="0.1.0-alpha.1" />
+    <PackageVersion Include="Innvt.Framework.Contracts.Avalonia" Version="0.1.0-alpha.1" />
     <PackageVersion Include="Innvt.Framework.Contracts.Crypto" Version="0.1.0-alpha.1" />
     <PackageVersion Include="Avalonia" Version="12.1.4" />
     <PackageVersion Include="Avalonia.Android" Version="12.1.4" />
@@ -38,7 +39,7 @@
     <PackageVersion Include="xunit.v3" Version="3.2.2" />
   </ItemGroup>
   <!-- Enforce minimum CVE-patched transitive pins in LocalSource mode when Framework/eng/Packages.props is imported -->
-  <ItemGroup Condition="Exists('$(_FoliumFrameworkRoot)/eng/Packages.props')">
+  <ItemGroup Condition="'$(InnvtFrameworkMode)' != 'OpenSource' And Exists('$(_FoliumFrameworkRoot)/eng/Packages.props')">
     <PackageVersion Update="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageVersion Update="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>

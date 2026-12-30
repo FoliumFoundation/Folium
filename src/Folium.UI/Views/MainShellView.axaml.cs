@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Folium / Innvt contributors.
 
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
@@ -11,6 +12,7 @@ using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Folium.UI.Controls;
+using Folium.UI.Features.Onboarding;
 using Folium.UI.ViewModels;
 using Innvt.Framework.Avalonia.Controls;
 
@@ -19,6 +21,9 @@ namespace Folium.UI.Views;
 public partial class MainShellView : UserControl
 {
     private bool _brandMarkMounted;
+    private FoliumShellViewModel? _boundViewModel;
+    private FoliumOnboardingOverlayMode _renderedOverlayMode = FoliumOnboardingOverlayMode.None;
+    private bool _renderedOverlaySolid;
 
     public MainShellView()
     {
@@ -53,20 +58,119 @@ public partial class MainShellView : UserControl
         };
         SpatialShell.SizeChanged += (_, _) => SyncCompactLayoutState();
         SizeChanged += (_, _) => SyncCompactLayoutState();
-        DataContextChanged += (_, _) => SyncCompactLayoutState();
+        DataContextChanged += (_, _) =>
+        {
+            BindViewModelEvents();
+            SyncCompactLayoutState();
+            SyncOnboardingOverlay();
+        };
 
         AddHandler(KeyDownEvent, OnShellKeyDown, RoutingStrategies.Tunnel);
     }
 
     public InnvtSpatialShell Shell => SpatialShell;
 
+    public ContentControl OverlayHost => OnboardingOverlayHost;
+
+    private void BindViewModelEvents()
+    {
+        if (_boundViewModel is not null)
+            _boundViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+
+        _boundViewModel = DataContext as FoliumShellViewModel;
+        if (_boundViewModel is not null)
+            _boundViewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(FoliumShellViewModel.ActiveOverlayMode) or nameof(FoliumShellViewModel.IsSolidGlass))
+            SyncOnboardingOverlay();
+    }
+
+    private void SyncOnboardingOverlay()
+    {
+        if (DataContext is not FoliumShellViewModel vm)
+        {
+            OnboardingOverlayHost.Content = null;
+            _renderedOverlayMode = FoliumOnboardingOverlayMode.None;
+            return;
+        }
+
+        var mode = vm.ActiveOverlayMode;
+        if (mode == FoliumOnboardingOverlayMode.None)
+        {
+            OnboardingOverlayHost.Content = null;
+            _renderedOverlayMode = FoliumOnboardingOverlayMode.None;
+            return;
+        }
+
+        if (_renderedOverlayMode == mode && _renderedOverlaySolid == vm.IsSolidGlass && OnboardingOverlayHost.Content is not null)
+            return;
+
+        _renderedOverlayMode = mode;
+        _renderedOverlaySolid = vm.IsSolidGlass;
+
+        OnboardingOverlayHost.Content = mode switch
+        {
+            FoliumOnboardingOverlayMode.FirstRunOnboarding =>
+#if !INNVT_FRAMEWORK_OPENSOURCE
+                FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
+                    vm.OnboardingCoordinator,
+                    vm.IsSolidGlass,
+                    vm.IsEnterpriseMode,
+                    isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
+                    args => vm.CompleteFirstRunOnboarding(args)),
+#else
+                FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
+                    vm.OnboardingCoordinator,
+                    vm.IsSolidGlass,
+                    vm.IsEnterpriseMode,
+                    isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
+                    (provider, customPath, cadence) => vm.CompleteFirstRunOnboarding(provider, customPath, cadence)),
+#endif
+            FoliumOnboardingOverlayMode.WhatsNew =>
+                FoliumOnboardingOverlayFactory.BuildWhatsNewDialog(
+                    vm.IsSolidGlass,
+                    () => vm.DismissWhatsNewOverlay()),
+            FoliumOnboardingOverlayMode.SettingsBackup =>
+                FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(
+                    vm.OnboardingCoordinator,
+                    vm.IsSolidGlass,
+                    () => vm.CompleteSettingsBackupUpdate(),
+                    () => vm.CloseSettingsOverlay()),
+            FoliumOnboardingOverlayMode.SettingsTerms =>
+                FoliumOnboardingOverlayFactory.BuildTermsReviewSheet(
+                    vm.OnboardingCoordinator,
+                    vm.IsSolidGlass,
+                    () => vm.CloseSettingsOverlay()),
+            _ => null,
+        };
+    }
+
     private void OnShellKeyDown(object? sender, KeyEventArgs e)
     {
         if (DataContext is not FoliumShellViewModel vm)
             return;
 
+        // FirstRun onboarding is persistent and NEVER dismissed by Escape or accidental workspace shortcuts
+        if (vm.ActiveOverlayMode == FoliumOnboardingOverlayMode.FirstRunOnboarding)
+            return;
+
         if (e.Key == Key.Escape)
         {
+            if (vm.ActiveOverlayMode == FoliumOnboardingOverlayMode.WhatsNew)
+            {
+                vm.DismissWhatsNewOverlay();
+                e.Handled = true;
+                return;
+            }
+            if (vm.ActiveOverlayMode is FoliumOnboardingOverlayMode.SettingsBackup or FoliumOnboardingOverlayMode.SettingsTerms)
+            {
+                vm.CloseSettingsOverlay();
+                e.Handled = true;
+                return;
+            }
             if (vm.IsSearchPaletteOpen)
             {
                 vm.ToggleSearchPaletteCommand.Execute(null);

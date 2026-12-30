@@ -11,8 +11,9 @@
     <Border Background="{DynamicResource FoliumOrbPlatinum}" IsHitTestVisible="False" />
     <Border Background="{DynamicResource FoliumOrbPeer}" IsHitTestVisible="False" />
 
-    <!-- Canonical InnvtSpatialShell — ZERO local shell forks! -->
+    <!-- Canonical InnvtSpatialShell — ZERO local shell forks! Hidden during FirstRun for zero-flash startup -->
     <fw:InnvtSpatialShell x:Name="SpatialShell"
+                          IsVisible="{Binding IsWorkspaceVisible}"
                           Margin="10"
                           AppName="Folium"
                           AppIconId="shield"
@@ -157,5 +158,11 @@
         </Grid>
       </fw:InnvtSpatialShell.MainContent>
     </fw:InnvtSpatialShell>
+
+    <!-- Wave 33 Zero-Flash Onboarding Flow Host, What's New Dialog, Backup Choice & Terms Overlay -->
+    <ContentControl x:Name="OnboardingOverlayHost"
+                    IsVisible="{Binding IsAnyOnboardingOverlayVisible}"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch" />
   </Grid>
 </UserControl>

@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Folium.Core.Contracts;
 using Folium.Core.Domain;
+using Innvt.Framework.Contracts.Crypto;
 using Microsoft.Data.Sqlite;
 
 namespace Folium.Infrastructure.Storage;
@@ -15,27 +16,141 @@ namespace Folium.Infrastructure.Storage;
 /// Local-first AES-256 SQLCipher encrypted Proof &amp; Global ID Vault persisting W3C VC 2.0
 /// credentials, selective-disclosure logs, Enterprise batch audit receipts, Unicode/Indic FTS5
 /// search index, and sovereign user disclosure policies.
+/// Keys are derived with memory-hard OWASP Argon2id (64 MiB, t=3, p=1) via <see cref="IPqcCryptoProvider"/>
+/// using a per-vault CSPRNG 128-bit salt stored in a <c>0600</c> sidecar (<c>.kdf.json</c>).
 /// </summary>
 public sealed class FoliumVaultStore : IFoliumVaultStore
 {
+    public const string KdfSchema = "folium.vault-kdf.v1";
+    public const string KdfAlgorithm = "argon2id";
+    public const int Argon2idMemoryKiB = 65536;
+    public const int Argon2idIterations = 3;
+    public const int Argon2idParallelism = 1;
+    public const int Argon2idSaltBytes = 16;
+    public const int SqlCipherKeyBytes = 32;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly string _databasePath;
-    private readonly string _hexKey;
+    private readonly string _kdfMetadataPath;
+    private readonly string _passphrase;
+    private readonly IPqcCryptoProvider _crypto;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private string? _derivedHexKey;
     private bool _schemaReady;
 
-    public FoliumVaultStore(string databasePath, string passphrase)
+    public FoliumVaultStore(string databasePath, string passphrase, IPqcCryptoProvider? crypto = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(passphrase);
 
         _databasePath = Path.GetFullPath(databasePath);
-        var keyBytes = SHA256.HashData(Encoding.UTF8.GetBytes($"folium-proof-vault-v1:{passphrase}"));
-        _hexKey = Convert.ToHexString(keyBytes);
+        _kdfMetadataPath = $"{_databasePath}.kdf.json";
+        _passphrase = passphrase;
+        _crypto = crypto ?? new BouncyCastlePqcCryptoProvider(preferNativeNet10: true);
     }
 
     public string DatabasePath => _databasePath;
+
+    public string KdfMetadataPath => _kdfMetadataPath;
+
+    public string KdfAlgorithmSummary =>
+        $"Argon2id ({Argon2idMemoryKiB / 1024} MiB, t={Argon2idIterations}, p={Argon2idParallelism}, 128-bit CSPRNG salt)";
+
+    private sealed record VaultKdfMetadata(
+        string Schema,
+        string Algorithm,
+        int Version,
+        int MemoryKiB,
+        int Iterations,
+        int Parallelism,
+        string SaltBase64);
+
+    private string EnsureDerivedHexKey()
+    {
+        if (_derivedHexKey is not null)
+            return _derivedHexKey;
+
+        var dir = Path.GetDirectoryName(_databasePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        VaultKdfMetadata kdf;
+        if (File.Exists(_kdfMetadataPath))
+        {
+            var rawJson = File.ReadAllText(_kdfMetadataPath, Encoding.UTF8);
+            kdf = JsonSerializer.Deserialize<VaultKdfMetadata>(rawJson, JsonOptions)
+                ?? throw new InvalidDataException("Vault KDF metadata file is malformed.");
+            if (!string.Equals(kdf.Schema, KdfSchema, StringComparison.Ordinal) ||
+                !string.Equals(kdf.Algorithm, KdfAlgorithm, StringComparison.Ordinal) ||
+                kdf.MemoryKiB < 19456 ||
+                kdf.Iterations < 2 ||
+                kdf.Parallelism < 1)
+            {
+                throw new InvalidDataException("Unsupported or weakened vault KDF metadata parameters.");
+            }
+        }
+        else
+        {
+            var freshSalt = RandomNumberGenerator.GetBytes(Argon2idSaltBytes);
+            kdf = new VaultKdfMetadata(
+                Schema: KdfSchema,
+                Algorithm: KdfAlgorithm,
+                Version: 19,
+                MemoryKiB: Argon2idMemoryKiB,
+                Iterations: Argon2idIterations,
+                Parallelism: Argon2idParallelism,
+                SaltBase64: Convert.ToBase64String(freshSalt));
+            WriteKdfMetadataAtomically(kdf);
+        }
+
+        var saltBytes = Convert.FromBase64String(kdf.SaltBase64);
+        if (saltBytes.Length < Argon2idSaltBytes)
+            throw new InvalidDataException("Vault KDF salt length is below 128-bit minimum.");
+
+        var domainPassphraseBytes = Encoding.UTF8.GetBytes($"folium-proof-vault-v2:{_passphrase}");
+        byte[]? derivedKey = null;
+        try
+        {
+            derivedKey = _crypto.DeriveKeyArgon2id(
+                domainPassphraseBytes,
+                saltBytes,
+                kdf.MemoryKiB,
+                kdf.Iterations,
+                kdf.Parallelism,
+                SqlCipherKeyBytes);
+            _derivedHexKey = Convert.ToHexString(derivedKey);
+            return _derivedHexKey;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(domainPassphraseBytes);
+            if (derivedKey is not null)
+                CryptographicOperations.ZeroMemory(derivedKey);
+        }
+    }
+
+    private void WriteKdfMetadataAtomically(VaultKdfMetadata metadata)
+    {
+        var dir = Path.GetDirectoryName(_kdfMetadataPath)!;
+        Directory.CreateDirectory(dir);
+        var tmp = Path.Combine(dir, $".{Path.GetFileName(_kdfMetadataPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(metadata, JsonOptions), Encoding.UTF8);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            File.Move(tmp, _kdfMetadataPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp))
+                File.Delete(tmp);
+        }
+    }
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
@@ -437,9 +552,10 @@ public sealed class FoliumVaultStore : IFoliumVaultStore
         var conn = new SqliteConnection(csb.ToString());
         await conn.OpenAsync(ct).ConfigureAwait(false);
 
+        var hexKey = EnsureDerivedHexKey();
         await using (var keyCmd = conn.CreateCommand())
         {
-            keyCmd.CommandText = $"PRAGMA key = \"x'{_hexKey}'\"; PRAGMA cipher_memory_security = ON;";
+            keyCmd.CommandText = $"PRAGMA key = \"x'{hexKey}'\"; PRAGMA cipher_memory_security = ON;";
             await keyCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 

@@ -84,10 +84,8 @@ public sealed class FoliumApp : Application
     {
         if (ApplicationLifetime is ISingleViewApplicationLifetime singleView)
         {
-            var vm = new FoliumShellViewModel
-            {
-                ShowSimulatedTrafficLights = false,
-            };
+            var vm = FoliumShellViewModel.CreateWithStartupGate();
+            vm.ShowSimulatedTrafficLights = false;
             singleView.MainView = new MainShellView { DataContext = vm };
         }
         base.OnFrameworkInitializationCompleted();

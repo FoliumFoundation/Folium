@@ -14,9 +14,26 @@ using Folium.Core.Crypto;
 using Folium.Core.Domain;
 using Folium.Core.Services;
 using Folium.Infrastructure.Memory;
+using Folium.Infrastructure.Onboarding;
+using Folium.Infrastructure.Storage;
 using Innvt.Framework.Avalonia.Controls;
+#if !INNVT_FRAMEWORK_OPENSOURCE
+using Innvt.Framework.Abstractions.Onboarding;
+#else
+using Innvt.Framework.Contracts.Onboarding;
+#endif
 
 namespace Folium.UI.ViewModels;
+
+/// <summary>Active modal/full-surface Wave 33 overlay mounted over the Folium shell.</summary>
+public enum FoliumOnboardingOverlayMode
+{
+    None = 0,
+    FirstRunOnboarding = 1,
+    WhatsNew = 2,
+    SettingsBackup = 3,
+    SettingsTerms = 4,
+}
 
 public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
 {
@@ -24,6 +41,8 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
     private readonly FoliumLanguageRegistry _languageRegistry = new();
     private readonly FoliumMemKernelService _memKernel;
     private readonly FoliumSampleWorkspaceFixture _fixture;
+    private readonly FoliumOnboardingCoordinator _onboardingCoordinator;
+    private readonly string? _ephemeralPreviewStateDir;
     private readonly CancellationTokenSource _lifecycleCts = new();
 
     // Deterministic offline Godha Connect v1 Dual-Key Shotokan Belt VC 2.0 workbench fixture
@@ -47,6 +66,9 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private bool _isAskAvaOpen;
     [ObservableProperty] private bool _isSearchPaletteOpen;
     [ObservableProperty] private bool _isSettingsActive;
+    [ObservableProperty] private FoliumOnboardingOverlayMode _activeOverlayMode = FoliumOnboardingOverlayMode.None;
+    [ObservableProperty] private string _backupActionStatus =
+        "CNSA 2.0 INNVTKE1 (ML-KEM-1024 + HKDF-SHA-512 + AES-256-GCM) + ML-DSA-87 ready · Click 'Run Encrypted Backup Now'.";
 
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private string _activeCuratedViewId = "view-systems";
@@ -91,7 +113,25 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
     public ObservableCollection<FoliumLanguageDescriptor> AvailableLanguages { get; } = [];
 
     public FoliumShellViewModel()
+        : this(onboardingCoordinator: null, evaluateStartupGate: false)
     {
+    }
+
+    public FoliumShellViewModel(
+        FoliumOnboardingCoordinator? onboardingCoordinator,
+        bool evaluateStartupGate = true)
+    {
+        if (onboardingCoordinator is null)
+        {
+            var previewDir = Path.Combine(Path.GetTempPath(), $"folium-preview-state-{Guid.NewGuid():N}");
+            _ephemeralPreviewStateDir = previewDir;
+            _onboardingCoordinator = new FoliumOnboardingCoordinator(previewDir);
+        }
+        else
+        {
+            _onboardingCoordinator = onboardingCoordinator;
+        }
+
         _fixture = FoliumSampleWorkspaceFixture.CreateDeterministic(_engine);
         _memKernel = FoliumMemKernelService.CreateDefault();
         _holderProfile = _fixture.HolderProfile;
@@ -211,7 +251,45 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
 
         _activePresentation = BuildCurrentPresentation();
         InitializeNavigation();
+
+        // Zero-Flash 3-State Startup Gate: evaluated synchronously BEFORE first view mount!
+        if (evaluateStartupGate)
+        {
+            var phase = _onboardingCoordinator.EvaluateStartupPhase(hasReleaseHighlights: true);
+            _activeOverlayMode = phase switch
+            {
+                FoliumStartupPhase.FirstRun => FoliumOnboardingOverlayMode.FirstRunOnboarding,
+                FoliumStartupPhase.UpdateWhatsNew => FoliumOnboardingOverlayMode.WhatsNew,
+                _ => FoliumOnboardingOverlayMode.None,
+            };
+        }
     }
+
+    /// <summary>
+    /// Creates a production or test <see cref="FoliumShellViewModel"/> that evaluates the persisted
+    /// Zero-Flash 3-State Startup Gate (<c>FirstRun -> UpdateWhatsNew -> Ready</c>) before UI mount.
+    /// </summary>
+    public static FoliumShellViewModel CreateWithStartupGate(
+        string? stateDirectory = null,
+        string currentAppVersion = FoliumOnboardingContent.CurrentAppVersion)
+    {
+        var coordinator = string.IsNullOrWhiteSpace(stateDirectory)
+            ? FoliumOnboardingCoordinator.CreateDefault(currentAppVersion)
+            : new FoliumOnboardingCoordinator(stateDirectory, currentAppVersion: currentAppVersion);
+        return new FoliumShellViewModel(coordinator, evaluateStartupGate: true);
+    }
+
+    public FoliumOnboardingCoordinator OnboardingCoordinator => _onboardingCoordinator;
+
+    public bool IsWorkspaceVisible => ActiveOverlayMode != FoliumOnboardingOverlayMode.FirstRunOnboarding;
+    public bool IsAnyOnboardingOverlayVisible => ActiveOverlayMode != FoliumOnboardingOverlayMode.None;
+    public bool IsFirstRunOnboardingVisible => ActiveOverlayMode == FoliumOnboardingOverlayMode.FirstRunOnboarding;
+    public bool IsWhatsNewOverlayVisible => ActiveOverlayMode == FoliumOnboardingOverlayMode.WhatsNew;
+
+    public string BackupDestinationSummary => _onboardingCoordinator.BackupDestinationSummary;
+    public string TermsAcceptanceSummary => _onboardingCoordinator.TermsAcceptanceSummary;
+    public string VaultKdfSummary =>
+        $"SQLCipher 4.19.0 AES-256 · OWASP Argon2id ({FoliumVaultStore.Argon2idMemoryKiB / 1024} MiB, t={FoliumVaultStore.Argon2idIterations}, p={FoliumVaultStore.Argon2idParallelism})";
 
     public bool IsPortfolioVisible => ActiveNavId == "portfolio";
     public bool IsInspectorVisible => ActiveNavId == "inspector";
@@ -299,6 +377,112 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(ShotokanIsValid));
         OnPropertyChanged(nameof(ShotokanIsFailed));
         OnPropertyChanged(nameof(ShotokanVerdictBadge));
+    }
+
+    partial void OnActiveOverlayModeChanged(FoliumOnboardingOverlayMode value)
+    {
+        OnPropertyChanged(nameof(IsWorkspaceVisible));
+        OnPropertyChanged(nameof(IsAnyOnboardingOverlayVisible));
+        OnPropertyChanged(nameof(IsFirstRunOnboardingVisible));
+        OnPropertyChanged(nameof(IsWhatsNewOverlayVisible));
+    }
+
+    public void RefreshOnboardingSummaries()
+    {
+        OnPropertyChanged(nameof(BackupDestinationSummary));
+        OnPropertyChanged(nameof(TermsAcceptanceSummary));
+    }
+
+#if !INNVT_FRAMEWORK_OPENSOURCE
+    public void CompleteFirstRunOnboarding(InnvtOnboardingCompletionArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        _onboardingCoordinator.CompleteOnboarding(
+            args.BackupProvider,
+            args.BackupCustomPath,
+            args.BackupCadence);
+        RefreshOnboardingSummaries();
+        ActiveOverlayMode = FoliumOnboardingOverlayMode.None;
+    }
+#else
+    public void CompleteFirstRunOnboarding(
+        InnvtContractBackupProvider provider,
+        string? customPath,
+        InnvtContractBackupCadence cadence)
+    {
+        _onboardingCoordinator.CompleteOnboarding(provider, customPath, cadence);
+        RefreshOnboardingSummaries();
+        ActiveOverlayMode = FoliumOnboardingOverlayMode.None;
+    }
+#endif
+
+    public void DismissWhatsNewOverlay()
+    {
+        _onboardingCoordinator.MarkWhatsNewSeen();
+        RefreshOnboardingSummaries();
+        ActiveOverlayMode = FoliumOnboardingOverlayMode.None;
+    }
+
+    public void CompleteSettingsBackupUpdate()
+    {
+        RefreshOnboardingSummaries();
+        BackupActionStatus = $"Backup destination saved: {BackupDestinationSummary}";
+        ActiveOverlayMode = FoliumOnboardingOverlayMode.None;
+    }
+
+    public void CloseSettingsOverlay()
+    {
+        if (ActiveOverlayMode != FoliumOnboardingOverlayMode.FirstRunOnboarding)
+            ActiveOverlayMode = FoliumOnboardingOverlayMode.None;
+    }
+
+    [RelayCommand]
+    private void OpenWhatsNewFromSettings() => ActiveOverlayMode = FoliumOnboardingOverlayMode.WhatsNew;
+
+    [RelayCommand]
+    private void OpenTermsFromSettings() => ActiveOverlayMode = FoliumOnboardingOverlayMode.SettingsTerms;
+
+    [RelayCommand]
+    private void OpenBackupSettings() => ActiveOverlayMode = FoliumOnboardingOverlayMode.SettingsBackup;
+
+    [RelayCommand]
+    private void RunEncryptedBackupNow()
+    {
+        var pqcBackup = _onboardingCoordinator.BackupService;
+        var crypto = pqcBackup.CryptoProvider;
+        var kemKeys = crypto.GenerateMlKem1024KeyPair();
+        var dsaKeys = crypto.GenerateSigningKeyPair(Innvt.Framework.Contracts.Crypto.InnvtPqcSignatureAlgorithm.MlDsa87);
+
+        var payload = new FoliumVaultBackupPayload(
+            Schema: FoliumPqcBackupService.PayloadSchema,
+            AppVersion: _onboardingCoordinator.CurrentAppVersion,
+            HolderDid: HolderProfile.DidUri,
+            HolderDisplayName: HolderProfile.DisplayName,
+            Credentials: PortfolioCredentials.ToImmutableArray(),
+            DisclosurePolicy: SelectiveDisclosurePolicy.CreateMinimalDefault(),
+            BackupDestinationSummary: BackupDestinationSummary,
+            ExportedAtUtc: DateTimeOffset.UtcNow.ToString("O"));
+
+        var receipt = _onboardingCoordinator.RunEncryptedBackupSnapshot(
+            payload,
+            kemKeys.PublicKey,
+            dsaKeys.PrivateKey);
+
+        var savedJson = File.ReadAllText(receipt.ArchiveFilePath, Encoding.UTF8);
+        var loadedArchive = FoliumPqcBackupService.DeserializeArchive(savedJson);
+        var verified = pqcBackup.TryOpenAndVerifyBackup(
+            loadedArchive,
+            kemKeys.PrivateKey,
+            dsaKeys.PublicKey,
+            out var reopened,
+            out var reason);
+
+        CryptographicOperations.ZeroMemory(kemKeys.PrivateKey);
+        CryptographicOperations.ZeroMemory(dsaKeys.PrivateKey);
+
+        BackupActionStatus = verified && reopened is not null
+            ? $"CNSA 2.0 BACKUP VERIFIED · {Path.GetFileName(receipt.ArchiveFilePath)} ({receipt.ArchiveBytes:N0} B · {receipt.ProviderDisplayName} · SHA-512 {receipt.CiphertextSha512Hex[..16]}…)"
+            : $"CNSA 2.0 BACKUP VERIFICATION FAILED ({reason}).";
     }
 
     public void SelectSection(string sectionId)
@@ -681,5 +865,19 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
 
         await _memKernel.DisposeAsync().ConfigureAwait(false);
         _lifecycleCts.Dispose();
+
+        if (!string.IsNullOrEmpty(_ephemeralPreviewStateDir) && Directory.Exists(_ephemeralPreviewStateDir))
+        {
+            try
+            {
+                Directory.Delete(_ephemeralPreviewStateDir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 }

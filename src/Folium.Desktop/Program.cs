@@ -272,7 +272,7 @@ public sealed class FoliumDesktopApp : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            _shellViewModel = new FoliumShellViewModel();
+            _shellViewModel = FoliumShellViewModel.CreateWithStartupGate();
             var mainWindow = new MainWindow(_shellViewModel);
             desktop.MainWindow = mainWindow;
             BindPendingWindowAndDrain();

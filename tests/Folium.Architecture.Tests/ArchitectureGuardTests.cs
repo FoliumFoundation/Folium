@@ -244,4 +244,39 @@ public sealed class ArchitectureGuardTests
         Assert.Contains("Innvt.ConsumerMode.props", dirBuildProps, StringComparison.Ordinal);
         Assert.Contains("<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>", dirPackagesProps, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Wave33_Onboarding_Argon2id_Kdf_And_SharedServices_Via_Framework_Boundary_Are_Enforced()
+    {
+        var appRoot = ResolveAppRoot();
+        var vaultStore = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Storage", "FoliumVaultStore.cs"));
+        var overlayFactory = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Features", "Onboarding", "FoliumOnboardingOverlayFactory.cs"));
+        var dirPackages = File.ReadAllText(Path.Combine(appRoot, "Directory.Packages.props"));
+
+        // SnV Tier-2: Argon2id KDF via IPqcCryptoProvider, zero unsalted SHA-256 vault KDF
+        Assert.Contains("DeriveKeyArgon2id", vaultStore, StringComparison.Ordinal);
+        Assert.DoesNotContain("SHA256.HashData", vaultStore, StringComparison.Ordinal);
+
+        // Wave 33 dual-mode adoption (LocalSource + OpenSource fallback)
+        Assert.Contains("InnvtOnboardingFlowHost", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("InnvtBackupPreferenceStep", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("InnvtWhatsNewDialog", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("InnvtOssOnboardingView", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("Innvt.Framework.Contracts.Avalonia", dirPackages, StringComparison.Ordinal);
+
+        // Standing 2026-12-30 SharedServices <-> Framework Exclusive Gateway Rule: ZERO direct SharedServices client calls
+        var violations = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(appRoot, "src"), "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(appRoot, file);
+            var text = File.ReadAllText(file);
+            if (text.Contains("Innvt.SharedServices", StringComparison.OrdinalIgnoreCase) ||
+                text.Contains("InnvtFoundation/SharedServices", StringComparison.OrdinalIgnoreCase))
+            {
+                violations.Add($"{rel} references SharedServices directly instead of via Framework");
+            }
+        }
+
+        Assert.Empty(violations);
+    }
 }

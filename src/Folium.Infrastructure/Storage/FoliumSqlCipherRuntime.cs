@@ -44,7 +44,11 @@ public static class FoliumSqlCipherRuntime
 
             SQLitePCL.SQLite3Provider_dynamic_cdecl.Setup(LibraryName, resolver);
             var provider = new SQLitePCL.SQLite3Provider_dynamic_cdecl();
+#if !INNVT_FRAMEWORK_OPENSOURCE
             SQLitePCL.raw.InstallAndFreezeProvider(provider);
+#else
+            SQLitePCL.raw.SetProvider(provider);
+#endif
 
             if (!string.Equals(SQLitePCL.raw.GetNativeLibraryName(), LibraryName, StringComparison.Ordinal))
                 throw new InvalidOperationException("Another SQLite provider already owns this process.");

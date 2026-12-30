@@ -10,7 +10,7 @@
       <Border Classes="folium-card">
         <StackPanel Spacing="12">
           <TextBlock Text="Sovereign Global ID &amp; Hardware Key Custody" FontSize="17" FontWeight="SemiBold" />
-          <TextBlock Text="Private Ed25519 keys stay sealed inside local encrypted SQLCipher AES-256 vault &amp; signed platform key custody — zero legacy macOS Keychain prompts, never uploaded to cloud servers."
+          <TextBlock Text="Private Ed25519 + ML-DSA-87 keys stay sealed inside local SQLCipher AES-256 vault protected by memory-hard Argon2id (64 MiB) &amp; signed platform key custody — zero legacy macOS Keychain prompts, never uploaded to cloud servers."
                      FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
 
           <Border Classes="folium-card-verified">
@@ -30,6 +30,32 @@
               <Button Classes="primary compact" Content="Verify 2-of-3 Shamir Recovery Kit Offline"
                       Command="{Binding VerifyShamirRecoveryKitCommand}" HorizontalAlignment="Left"
                       AutomationProperties.Name="Verify 2-of-3 Shamir Recovery Kit Offline" />
+            </StackPanel>
+          </Border>
+
+          <!-- Wave 33 CNSA 2.0 Encrypted Backup Choice & Settings Re-Entry -->
+          <Border Classes="folium-card-compact">
+            <StackPanel Spacing="8">
+              <TextBlock Text="CNSA 2.0 ENCRYPTED BACKUP &amp; ONBOARDING" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
+              <TextBlock Text="{Binding BackupDestinationSummary}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding VaultKdfSummary}" FontSize="11" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding BackupActionStatus}" FontSize="11.5" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" TextWrapping="Wrap" />
+              <TextBlock Text="Innvt One Cloud Sync · Coming Soon (Paid Subscription — delivered via Innvt Framework)"
+                         FontSize="11" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+              <WrapPanel Orientation="Horizontal">
+                <Button Classes="primary compact" Content="Change Backup Destination" Margin="0,0,8,6"
+                        Command="{Binding OpenBackupSettingsCommand}"
+                        AutomationProperties.Name="Change Encrypted Backup Destination" />
+                <Button Classes="subtle compact" Content="Run Encrypted Backup Now" Margin="0,0,8,6"
+                        Command="{Binding RunEncryptedBackupNowCommand}"
+                        AutomationProperties.Name="Run CNSA 2.0 Encrypted Vault Backup Now" />
+                <Button Classes="subtle compact" Content="What's New (v0.1.0)" Margin="0,0,8,6"
+                        Command="{Binding OpenWhatsNewFromSettingsCommand}"
+                        AutomationProperties.Name="Re-open What's New Release Highlights" />
+                <Button Classes="subtle compact" Content="Terms &amp; Privacy" Margin="0,0,0,6"
+                        Command="{Binding OpenTermsFromSettingsCommand}"
+                        AutomationProperties.Name="Re-open Terms and Cryptographic Self-Custody Privacy" />
+              </WrapPanel>
             </StackPanel>
           </Border>
         </StackPanel>

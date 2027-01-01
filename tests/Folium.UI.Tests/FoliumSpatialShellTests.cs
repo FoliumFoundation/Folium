@@ -508,19 +508,21 @@ public sealed class FoliumSpatialShellTests
                 Assert.Same(recoveryHost, view.StartupGate.StartupRecoveryContent);
                 Assert.False(string.IsNullOrWhiteSpace(recoveryHost.StatusMessage));
 
-                // 4. Non-blocking Quit MUST fire immediately even if busy
+                // 4. Non-blocking Quit MUST fire immediately even if busy & ZERO Archive button exists in visual tree!
+                Assert.DoesNotContain(recoveryHost.GetVisualDescendants().OfType<Button>(), b => b.Name == "PART_ArchiveButton");
                 vm.IsRecoveryBusy = true;
                 vm.RequestQuitFromRecoveryCommand.Execute(null);
                 Assert.Equal(1, quitCount);
                 vm.IsRecoveryBusy = false;
 
-                // 5. Archive & Start Fresh moves corrupt profile to recovery-archives/ + calls ResetForFreshStart() -> FirstTimeOnboarding!
-                vm.ArchiveAndStartFreshFromRecoveryCommand.Execute(null);
+                // 5. Once unreadable state file is cleared, Retry transitions cleanly into Wave 33 FirstTimeOnboarding with ZERO garbage dirs!
+                File.Delete(Path.Combine(stateDir, "onboarding-state.v1.json"));
+                vm.RetryStartupRecoveryCommand.Execute(null);
                 Assert.Equal(FoliumOnboardingOverlayMode.FirstRunOnboarding, vm.ActiveOverlayMode);
                 Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, view.StartupGate.ActiveStage);
                 Assert.Null(view.StartupGate.StartupRecoveryContent);
                 Assert.NotNull(view.StartupGate.OnboardingContent);
-                Assert.True(Directory.Exists(Path.Combine(tempRoot, FoliumStartupRecoveryCoordinator.ArchiveFolderName)));
+                Assert.False(Directory.Exists(Path.Combine(tempRoot, "recovery-archives")));
             });
         }
         finally
@@ -589,21 +591,23 @@ public sealed class FoliumSpatialShellTests
                     AssertNonBlankVisual(darkBmp, "Wave 35 Desktop Dark Restore from Backup");
                 }
 
-                // Verify resting button hierarchy inside visual tree (Restore=primary, Archive=secondary NOT destructive!)
+                // Verify Wave 36 zero-archive resting button hierarchy (Restore=primary, Try Again & Quit=secondary, ZERO Archive button!)
                 var restoreBtn = host.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_RestoreBackupButton");
-                var archiveBtn = host.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ArchiveButton");
+                var retryBtn = host.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_RetryButton");
+                var quitBtn = host.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_QuitButton");
                 Assert.True(restoreBtn.IsVisible);
                 Assert.Contains("primary", restoreBtn.Classes);
-                Assert.True(archiveBtn.IsVisible);
-                Assert.Contains("secondary", archiveBtn.Classes);
-                Assert.DoesNotContain("destructive", archiveBtn.Classes);
+                Assert.True(retryBtn.IsVisible);
+                Assert.Contains("secondary", retryBtn.Classes);
+                Assert.True(quitBtn.IsVisible);
+                Assert.DoesNotContain(host.GetVisualDescendants().OfType<Button>(), b => b.Name == "PART_ArchiveButton");
 
                 vmBackup.ToggleThemeCommand.Execute(null);
                 using (var lightBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
                     view, 1280, 800, ThemeVariant.Light, Path.Combine(outDir, "17-desktop-wave35-restore-backup-light-2x.png")))
                 {
                     Assert.Equal(2560, lightBmp.Width);
-                    AssertNonBlankVisual(lightBmp, "Wave 35 Desktop Light Restore from Backup");
+                    AssertNonBlankVisual(lightBmp, "Wave 36 Desktop Light Restore from Backup");
                 }
 
                 vmBackup.ToggleThemeCommand.Execute(null);
@@ -611,15 +615,16 @@ public sealed class FoliumSpatialShellTests
                     view, 393, 852, ThemeVariant.Dark, Path.Combine(outDir, "18-mobile-wave35-restore-backup-393x852-dark-2x.png")))
                 {
                     Assert.Equal(786, mobileBmp.Width);
-                    AssertNonBlankVisual(mobileBmp, "Wave 35 Mobile 393x852 Restore from Backup");
+                    AssertNonBlankVisual(mobileBmp, "Wave 36 Mobile 393x852 Restore from Backup");
                 }
 
-                // Execute Restore from Backup -> restores exact snapshot bytes & routes cleanly out of StartupRecovery!
+                // Execute Restore from Backup -> restores exact snapshot bytes & routes cleanly out of StartupRecovery with ZERO recovery-archives!
                 vmBackup.RestoreFromBackupFromRecoveryCommand.Execute(null);
                 Assert.NotEqual(FoliumOnboardingOverlayMode.StartupRecovery, vmBackup.ActiveOverlayMode);
                 Assert.Equal(healthySnapshotBytes, File.ReadAllBytes(dbPath));
+                Assert.False(Directory.Exists(Path.Combine(tempRoot, "recovery-archives")));
 
-                // 2. DowngradeRequired -> hides Archive & Start Fresh AND Try Again, keeping calm Quit + Technical details!
+                // 2. DowngradeRequired -> hides Try Again & Restore, ZERO Archive button, keeping calm Quit + Technical details!
                 var downgradeReport = new FoliumVaultMigrationResult(
                     FoliumVaultMigrationOutcome.DowngradeDetected,
                     InitialSchemaVersion: 99,
@@ -637,20 +642,18 @@ public sealed class FoliumSpatialShellTests
                 var downgradeHost = Assert.IsType<InnvtStartupRecoveryHost>(downgradeView.StartupGate.StartupRecoveryContent);
                 Assert.Equal(InnvtStartupRecoveryReason.DowngradeRequired, downgradeHost.Reason);
                 Assert.False(downgradeHost.CanRetry);
-                Assert.False(downgradeHost.CanArchiveAndStartFresh);
                 Assert.False(downgradeHost.CanRestoreFromBackup);
 
                 using (var dgBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
                     downgradeView, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "19-desktop-wave35-downgrade-protection-dark-2x.png")))
                 {
                     Assert.Equal(2560, dgBmp.Width);
-                    AssertNonBlankVisual(dgBmp, "Wave 35 Desktop Dark Downgrade Protection");
+                    AssertNonBlankVisual(dgBmp, "Wave 36 Desktop Dark Downgrade Protection");
                 }
 
-                var dgArchiveBtn = downgradeHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ArchiveButton");
                 var dgRetryBtn = downgradeHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_RetryButton");
                 var dgQuitBtn = downgradeHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_QuitButton");
-                Assert.False(dgArchiveBtn.IsVisible);
+                Assert.DoesNotContain(downgradeHost.GetVisualDescendants().OfType<Button>(), b => b.Name == "PART_ArchiveButton");
                 Assert.False(dgRetryBtn.IsVisible);
                 Assert.True(dgQuitBtn.IsVisible);
                 Assert.True(dgQuitBtn.IsEnabled);

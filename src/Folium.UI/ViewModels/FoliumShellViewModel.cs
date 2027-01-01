@@ -577,7 +577,7 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
         }
 
         ActiveRecoveryIssue = issue;
-        RecoveryStatusMessage = "Your saved profile still couldn't be opened. Try again, restore from a backup, safely archive it to start fresh, or quit.";
+        RecoveryStatusMessage = "Your saved profile still couldn't be opened. Try again, restore from a backup, or quit.";
     }
 
     [RelayCommand]
@@ -621,44 +621,6 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
                 FoliumStartupPhase.UpdateWhatsNew => FoliumOnboardingOverlayMode.WhatsNew,
                 _ => FoliumOnboardingOverlayMode.None,
             };
-        }
-        finally
-        {
-            IsRecoveryBusy = false;
-        }
-    }
-
-    [RelayCommand]
-    private void ArchiveAndStartFreshFromRecovery()
-    {
-        if (IsRecoveryBusy)
-            return;
-
-        if (ActiveRecoveryIssue?.Kind == FoliumStartupRecoveryKind.DowngradeRequired)
-            return;
-
-        IsRecoveryBusy = true;
-        try
-        {
-            var outcome = FoliumStartupRecoveryCoordinator.ArchiveAndStartFresh(
-                _workspaceRootDirectory,
-                _onboardingCoordinator);
-
-            if (!outcome.Succeeded)
-            {
-                RecoveryStatusMessage = outcome.StatusMessage;
-                return;
-            }
-
-            ActiveRecoveryIssue = null;
-            RecoveryStatusMessage = null;
-            RefreshOnboardingSummaries();
-
-            // ResetForFreshStart() clears persisted onboarding so Wave 33 FirstRun always runs next
-            var nextPhase = _onboardingCoordinator.EvaluateStartupPhase(hasReleaseHighlights: true);
-            ActiveOverlayMode = nextPhase == FoliumStartupPhase.FirstRun
-                ? FoliumOnboardingOverlayMode.FirstRunOnboarding
-                : FoliumOnboardingOverlayMode.None;
         }
         finally
         {

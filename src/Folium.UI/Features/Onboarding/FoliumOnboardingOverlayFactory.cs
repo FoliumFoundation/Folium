@@ -53,14 +53,12 @@ public static class FoliumOnboardingOverlayFactory
         string? statusMessage,
         ICommand retryCommand,
         ICommand restoreFromBackupCommand,
-        ICommand archiveAndStartFreshCommand,
         ICommand quitCommand,
         ICommand? migrateLegacyCommand = null)
     {
         ArgumentNullException.ThrowIfNull(issue);
         ArgumentNullException.ThrowIfNull(retryCommand);
         ArgumentNullException.ThrowIfNull(restoreFromBackupCommand);
-        ArgumentNullException.ThrowIfNull(archiveAndStartFreshCommand);
         ArgumentNullException.ThrowIfNull(quitCommand);
 
         return new InnvtStartupRecoveryHost
@@ -79,12 +77,10 @@ public static class FoliumOnboardingOverlayFactory
             ErrorTitle = issue.ErrorTitle,
             ErrorSummary = issue.ErrorSummary,
             DetailDiagnostics = issue.TechnicalDiagnostics,
-            ArchiveDestinationPreview = issue.ArchiveDestinationPreview,
             CanRetry = issue.CanRetry,
             CanMigrateLegacyKey = issue.CanMigrateLegacyKey && migrateLegacyCommand is not null,
             CanRestoreFromBackup = issue.CanRestoreFromBackup,
             BackupSummaryPreview = issue.BackupSummaryPreview,
-            CanArchiveAndStartFresh = issue.CanArchiveAndStartFresh,
             IsSolid = isSolid,
             IsBusy = isBusy,
             BusyMessage = "Updating your recovery state…",
@@ -93,7 +89,6 @@ public static class FoliumOnboardingOverlayFactory
             RetryCommand = retryCommand,
             RestoreFromBackupCommand = restoreFromBackupCommand,
             MigrateLegacyCommand = migrateLegacyCommand,
-            ArchiveAndStartFreshCommand = archiveAndStartFreshCommand,
             QuitCommand = quitCommand,
         };
     }
@@ -378,14 +373,12 @@ public static class FoliumOnboardingOverlayFactory
         string? statusMessage,
         ICommand retryCommand,
         ICommand restoreFromBackupCommand,
-        ICommand archiveAndStartFreshCommand,
         ICommand quitCommand,
         ICommand? migrateLegacyCommand = null)
     {
         ArgumentNullException.ThrowIfNull(issue);
         ArgumentNullException.ThrowIfNull(retryCommand);
         ArgumentNullException.ThrowIfNull(restoreFromBackupCommand);
-        ArgumentNullException.ThrowIfNull(archiveAndStartFreshCommand);
         ArgumentNullException.ThrowIfNull(quitCommand);
 
         var actions = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -393,8 +386,6 @@ public static class FoliumOnboardingOverlayFactory
             actions.Children.Add(new Button { Name = "PART_RetryButton", Content = "Try Again", Command = retryCommand, IsEnabled = !isBusy });
         if (issue.CanRestoreFromBackup)
             actions.Children.Add(new Button { Name = "PART_RestoreBackupButton", Content = "Restore from Backup", Command = restoreFromBackupCommand, IsEnabled = !isBusy });
-        if (issue.CanArchiveAndStartFresh)
-            actions.Children.Add(new Button { Name = "PART_ArchiveButton", Content = "Archive & Start Fresh", Command = archiveAndStartFreshCommand, IsEnabled = !isBusy });
         actions.Children.Add(new Button { Name = "PART_QuitButton", Content = "Quit", Command = quitCommand, IsEnabled = true });
 
         var techDetails = new Expander

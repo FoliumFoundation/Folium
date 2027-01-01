@@ -125,11 +125,9 @@ public partial class MainShellView : UserControl
             existingRecovery.ErrorTitle = activeIssue.ErrorTitle;
             existingRecovery.ErrorSummary = activeIssue.ErrorSummary;
             existingRecovery.DetailDiagnostics = activeIssue.TechnicalDiagnostics;
-            existingRecovery.ArchiveDestinationPreview = activeIssue.ArchiveDestinationPreview;
             existingRecovery.CanRetry = activeIssue.CanRetry;
             existingRecovery.CanRestoreFromBackup = activeIssue.CanRestoreFromBackup;
             existingRecovery.BackupSummaryPreview = activeIssue.BackupSummaryPreview;
-            existingRecovery.CanArchiveAndStartFresh = activeIssue.CanArchiveAndStartFresh;
             existingRecovery.IsBusy = vm.IsRecoveryBusy;
             existingRecovery.StatusMessage = vm.RecoveryStatusMessage;
             return;
@@ -162,7 +160,6 @@ public partial class MainShellView : UserControl
                     vm.RecoveryStatusMessage,
                     vm.RetryStartupRecoveryCommand,
                     vm.RestoreFromBackupFromRecoveryCommand,
-                    vm.ArchiveAndStartFreshFromRecoveryCommand,
                     vm.RequestQuitFromRecoveryCommand);
                 break;
 

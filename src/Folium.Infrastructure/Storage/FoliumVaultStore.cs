@@ -514,6 +514,7 @@ public sealed class FoliumVaultStore : IFoliumVaultStore
         SnapshotDirectory = _snapshotDirectory,
         MaxRetainedSnapshots = DefaultRetainedSnapshots,
         RequireIntegrityCheckBeforeAndAfter = true,
+        DeleteTemporarySnapshotAfterVerifiedSuccess = true,
         LegacyBaselineVersionProbeAsync = ProbeLegacyBaselineVersionAsync,
     };
 
@@ -536,6 +537,7 @@ public sealed class FoliumVaultStore : IFoliumVaultStore
         SnapshotDirectory = _snapshotDirectory,
         MaxRetainedSnapshots = DefaultRetainedSnapshots,
         RequireIntegrityCheckBeforeAndAfter = true,
+        DeleteTemporarySnapshotAfterVerifiedSuccess = true,
         LegacyBaselineVersionProbeAsync = ProbeLegacyBaselineVersionAsync,
     };
 

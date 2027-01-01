@@ -296,14 +296,13 @@ public sealed class ArchitectureGuardTests
         Assert.Contains("IsTechnicalDetailsExpanded = false", overlayFactory, StringComparison.Ordinal);
         Assert.Contains("DetailDiagnostics = issue.TechnicalDiagnostics", overlayFactory, StringComparison.Ordinal);
 
-        // Wave 34 ResetForFreshStart() & RequiresInitialTermsAcceptance wired for both LocalSource and OpenSource
+        // Wave 34/36 ResetForFreshStart() & RequiresInitialTermsAcceptance wired for both LocalSource and OpenSource
         Assert.Contains("_gate.ResetForFreshStart()", onboardingCoord, StringComparison.Ordinal);
         Assert.Contains("RequiresInitialTermsAcceptance", onboardingCoord, StringComparison.Ordinal);
-        Assert.Contains("ProfileArchiveCoordinator.ArchiveProfile", recoveryCoord, StringComparison.Ordinal);
         Assert.Contains("onboardingCoordinator.ResetForFreshStart()", recoveryCoord, StringComparison.Ordinal);
 
-        // Calm visible recovery copy MUST contain zero raw storage/crypto jargon
-        string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "pragma", "argon2", "database"];
+        // Calm visible recovery copy MUST contain zero raw storage/crypto jargon and ZERO archive/start-fresh prompts
+        string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "pragma", "argon2", "database", "archive", "start fresh"];
         foreach (Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind kind in Enum.GetValues<Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind>())
         {
             if (kind == Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind.None)
@@ -319,7 +318,7 @@ public sealed class ArchitectureGuardTests
     }
 
     [Fact]
-    public void Wave35_ZeroLoss_Migrations_Rekey_CustodyUpgrade_RestoreFromBackup_And_Sdk100405_Are_Enforced()
+    public void Wave35_And_Wave36_ZeroGarbage_Migrations_Rekey_CustodyUpgrade_RestoreFromBackup_And_ZeroArchive_Are_Enforced()
     {
         var appRoot = ResolveAppRoot();
         var vaultStore = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Storage", "FoliumVaultStore.cs"));
@@ -327,22 +326,52 @@ public sealed class ArchitectureGuardTests
         var overlayFactory = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Features", "Onboarding", "FoliumOnboardingOverlayFactory.cs"));
         var globalJson = File.ReadAllText(Path.Combine(appRoot, "global.json"));
 
-        // Wave 35 zero-loss automatic DB migrations & SQLCipher StateChange key re-application across snapshot close/reopen
+        // Wave 35/36 zero-loss & zero-garbage automatic DB migrations + SQLCipher StateChange key re-application
         Assert.Contains("InnvtDatabaseMigrationRunner", vaultStore, StringComparison.Ordinal);
         Assert.Contains("InnvtContractDatabaseMigrationRunner", vaultStore, StringComparison.Ordinal);
         Assert.Contains("InnvtDatabaseRekeyCoordinator", vaultStore, StringComparison.Ordinal);
         Assert.Contains("InnvtContractDatabaseRekeyCoordinator", vaultStore, StringComparison.Ordinal);
         Assert.Contains("conn.StateChange +=", vaultStore, StringComparison.Ordinal);
         Assert.Contains("LegacyBaselineVersionProbeAsync", vaultStore, StringComparison.Ordinal);
+        Assert.Contains("DeleteTemporarySnapshotAfterVerifiedSuccess = true", vaultStore, StringComparison.Ordinal);
 
         // Wave 35 key custody upgrade continuity (ad-hoc 0600 -> Team-ID signed OS keychain)
         Assert.Contains("CustodyUpgradeMasterKeyProvider", keyCustody, StringComparison.Ordinal);
         Assert.Contains("Local0600MasterKeyProvider", keyCustody, StringComparison.Ordinal);
 
-        // Wave 35 Restore from Backup & calm hierarchy bindings
+        // Wave 35/36 Restore from Backup & calm hierarchy bindings
         Assert.Contains("CanRestoreFromBackup", overlayFactory, StringComparison.Ordinal);
         Assert.Contains("BackupSummaryPreview", overlayFactory, StringComparison.Ordinal);
         Assert.Contains("RestoreFromBackupCommand", overlayFactory, StringComparison.Ordinal);
+
+        // Wave 36 permanent removal of "Archive & Start Fresh" and garbage directories across 100% of app src/
+        string[] forbiddenArchiveTokens =
+        [
+            "Archive & Start Fresh",
+            "ArchiveAndStartFresh",
+            "ProfileArchiveCoordinator",
+            "recovery-archives",
+            "PART_ArchiveButton",
+            "PART_ArchiveConfirmBanner",
+            "CanArchiveAndStartFresh",
+            "ArchiveDestinationPreview",
+            "lost-key-",
+        ];
+        var violations = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(appRoot, "src"), "*.*", SearchOption.AllDirectories))
+        {
+            var ext = Path.GetExtension(file);
+            if (ext is not (".cs" or ".axaml"))
+                continue;
+            var rel = Path.GetRelativePath(appRoot, file);
+            var text = File.ReadAllText(file);
+            foreach (var token in forbiddenArchiveTokens)
+            {
+                if (text.Contains(token, StringComparison.OrdinalIgnoreCase))
+                    violations.Add($"{rel} contains permanently removed Wave 36 token '{token}'");
+            }
+        }
+        Assert.Empty(violations);
 
         // Toolchain lockstep: .NET 10.0.405 + official Xcode 27.3 workload 10.0.405.2
         Assert.Contains("\"version\": \"10.0.405\"", globalJson, StringComparison.Ordinal);

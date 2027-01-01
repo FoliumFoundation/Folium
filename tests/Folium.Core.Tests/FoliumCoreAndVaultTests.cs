@@ -996,23 +996,17 @@ public sealed class FoliumCoreAndVaultTests
             Assert.Equal(FoliumStartupRecoveryKind.ProfileCorruptOrLocked, issue!.Kind);
             Assert.Contains("kdf.json", issue.TechnicalDiagnostics, StringComparison.OrdinalIgnoreCase);
 
-            string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "argon2"];
+            string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "argon2", "archive", "start fresh"];
             foreach (var term in forbiddenJargon)
             {
                 Assert.DoesNotContain(term, issue.ErrorTitle, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain(term, issue.ErrorSummary, StringComparison.OrdinalIgnoreCase);
             }
 
-            // 4. ArchiveAndStartFresh moves corrupt files safely into recovery-archives/ + SHA-256 receipt & resets to FirstRun
-            var outcome = FoliumStartupRecoveryCoordinator.ArchiveAndStartFresh(tempRoot, afterResetReloaded);
-            Assert.True(outcome.Succeeded, outcome.TechnicalError);
-            Assert.NotNull(outcome.ArchiveDirectoryPath);
-            Assert.True(Directory.Exists(outcome.ArchiveDirectoryPath));
-            Assert.NotNull(outcome.ReceiptPath);
-            Assert.True(File.Exists(outcome.ReceiptPath));
-            Assert.True(outcome.ArchivedFileCount >= 2);
-            Assert.False(File.Exists(kdfPath));
-            Assert.False(File.Exists(dbPath));
+            // 4. Wave 36 zero-garbage recovery: NO recovery-archives/ folder is ever created!
+            Assert.False(Directory.Exists(Path.Combine(tempRoot, "recovery-archives")));
+            File.Delete(kdfPath);
+            File.Delete(dbPath);
 
             // Workspace is now clean and routes directly to Wave 33 FirstRun Visual Onboarding!
             Assert.Null(FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(tempRoot, stateDir, dbPath));
@@ -1026,10 +1020,10 @@ public sealed class FoliumCoreAndVaultTests
     }
 
     [Fact]
-    public async Task Wave35_ZeroLoss_SqlCipher_Migrations_Snapshots_RollbackRestore_Downgrade_And_Rekey_Work()
+    public async Task Wave35_And_Wave36_ZeroLoss_ZeroGarbage_SqlCipher_Migrations_RollbackRestore_Downgrade_And_Rekey_Work()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-wave35-db-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-wave36-db-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
         var dbPath = Path.Combine(tempRoot, FoliumStartupRecoveryCoordinator.DefaultVaultFileName);
 
@@ -1037,18 +1031,18 @@ public sealed class FoliumCoreAndVaultTests
         {
             var engine = new FoliumCredentialEngine();
             var fixture = FoliumSampleWorkspaceFixture.CreateDeterministic(engine);
-            var vault = new FoliumVaultStore(dbPath, "wave35-initial-passphrase-2027");
+            var vault = new FoliumVaultStore(dbPath, "wave36-initial-passphrase-2027");
 
-            // 1. Automatic forward migration 0 -> v2 with SHA-384 snapshot & integrity check
+            // 1. Automatic forward migration 0 -> v2 with DeleteTemporarySnapshotAfterVerifiedSuccess=true (ZERO leftover snapshots!)
             var initReport = await vault.InitializeWithMigrationReportAsync(ct);
             Assert.Equal(FoliumVaultMigrationOutcome.Migrated, initReport.Outcome);
             Assert.Equal(0, initReport.InitialSchemaVersion);
             Assert.Equal(FoliumVaultStore.CurrentSchemaVersion, initReport.FinalSchemaVersion);
             Assert.Equal([1, 2], initReport.AppliedVersions);
             Assert.True(initReport.IntegrityCheckPassed);
-            Assert.NotNull(initReport.PreMigrationSnapshotPath);
-            Assert.True(File.Exists(initReport.PreMigrationSnapshotPath));
+            Assert.Null(initReport.PreMigrationSnapshotPath);
             Assert.False(string.IsNullOrWhiteSpace(initReport.PreMigrationSnapshotSha384));
+            Assert.False(Directory.Exists(vault.SnapshotDirectory));
 
             await vault.UpsertIdentityAsync(fixture.HolderProfile, ct);
             foreach (var cred in fixture.HolderCredentials)
@@ -1057,10 +1051,11 @@ public sealed class FoliumCoreAndVaultTests
                 await vault.UpsertCredentialAsync(cred, res.Status, ct);
             }
 
-            // 2. Re-running migrations when already at v2 is a clean UpToDate no-op
+            // 2. Re-running migrations when already at v2 is a clean UpToDate no-op with ZERO leftover dirs
             var upToDateReport = await vault.InitializeWithMigrationReportAsync(ct);
             Assert.Equal(FoliumVaultMigrationOutcome.UpToDate, upToDateReport.Outcome);
             Assert.Equal(FoliumVaultStore.CurrentSchemaVersion, upToDateReport.FinalSchemaVersion);
+            Assert.False(Directory.Exists(vault.SnapshotDirectory));
 
             // 3. Failed v3 migration MUST roll back & restore pre-migration snapshot with ZERO data loss!
             var failingMigrations = FoliumVaultStore.CreateCanonicalMigrations().Concat(
@@ -1084,35 +1079,37 @@ public sealed class FoliumCoreAndVaultTests
             Assert.True(recoveryIssueAfterFail.CanRestoreFromBackup);
             Assert.False(string.IsNullOrWhiteSpace(recoveryIssueAfterFail.BackupSummaryPreview));
 
+            // Clean up failed-test snapshot dir before verifying zero-garbage rekey cleanup
+            if (Directory.Exists(vault.SnapshotDirectory))
+                Directory.Delete(vault.SnapshotDirectory, recursive: true);
+
             // Confirm ALL data survived intact after automatic restore!
-            var reopenedAfterRestore = new FoliumVaultStore(dbPath, "wave35-initial-passphrase-2027");
+            var reopenedAfterRestore = new FoliumVaultStore(dbPath, "wave36-initial-passphrase-2027");
             var restoredId = await reopenedAfterRestore.LoadPrimaryIdentityAsync(ct);
             Assert.NotNull(restoredId);
             Assert.Equal(fixture.HolderProfile.DidUri, restoredId!.DidUri);
             var restoredHits = await reopenedAfterRestore.SearchCredentialsAsync("Godha", ct: ct);
             Assert.Single(restoredHits);
 
-            // 4. Snapshot-protected SQLCipher re-keying via InnvtDatabaseRekeyCoordinator
-            var rekeyReport = await reopenedAfterRestore.RekeyPassphraseAsync("wave35-rotated-passphrase-2027", ct);
+            // 4. Snapshot-protected SQLCipher re-keying via InnvtDatabaseRekeyCoordinator leaves ZERO leftover snapshots after verified success!
+            var rekeyReport = await reopenedAfterRestore.RekeyPassphraseAsync("wave36-rotated-passphrase-2027", ct);
             Assert.True(rekeyReport.IsHealthy, rekeyReport.DiagnosticMessage);
             Assert.True(rekeyReport.IntegrityCheckPassed);
-            Assert.NotNull(rekeyReport.PreMigrationSnapshotPath);
+            Assert.Null(rekeyReport.PreMigrationSnapshotPath);
+            Assert.False(string.IsNullOrWhiteSpace(rekeyReport.PreMigrationSnapshotSha384));
+            Assert.False(Directory.Exists(reopenedAfterRestore.SnapshotDirectory));
 
             // Old passphrase rejected; new passphrase decrypts exact data!
-            var oldPassVault = new FoliumVaultStore(dbPath, "wave35-initial-passphrase-2027");
+            var oldPassVault = new FoliumVaultStore(dbPath, "wave36-initial-passphrase-2027");
             await Assert.ThrowsAsync<SqliteException>(() => oldPassVault.InitializeAsync(ct));
 
-            var rotatedVault = new FoliumVaultStore(dbPath, "wave35-rotated-passphrase-2027");
+            var rotatedVault = new FoliumVaultStore(dbPath, "wave36-rotated-passphrase-2027");
             var rotatedId = await rotatedVault.LoadPrimaryIdentityAsync(ct);
             Assert.NotNull(rotatedId);
             Assert.Equal(fixture.HolderProfile.DidUri, rotatedId!.DidUri);
             Assert.Single(await rotatedVault.SearchCredentialsAsync("Godha", ct: ct));
 
-            // Verify snapshot retention retains at most DefaultRetainedSnapshots (3)
-            var manifests = Directory.GetFiles(rotatedVault.SnapshotDirectory, "*.pre-v*.sha384.json");
-            Assert.InRange(manifests.Length, 1, FoliumVaultStore.DefaultRetainedSnapshots);
-
-            // 5. Downgrade protection: schema v99 MUST fail closed with DowngradeDetected -> DowngradeRequired (no Archive button!)
+            // 5. Downgrade protection: schema v99 MUST fail closed with DowngradeDetected -> DowngradeRequired (no Retry, no Restore, zero garbage!)
             var futureMigrations = FoliumVaultStore.CreateCanonicalMigrations().Concat(
             [
                 new InnvtSqlMigration(
@@ -1124,8 +1121,9 @@ public sealed class FoliumCoreAndVaultTests
             var futureReport = await rotatedVault.RunProtectedMigrationsAsync(futureMigrations, ct);
             Assert.Equal(FoliumVaultMigrationOutcome.Migrated, futureReport.Outcome);
             Assert.Equal(99, futureReport.FinalSchemaVersion);
+            Assert.False(Directory.Exists(rotatedVault.SnapshotDirectory));
 
-            var olderClientVault = new FoliumVaultStore(dbPath, "wave35-rotated-passphrase-2027");
+            var olderClientVault = new FoliumVaultStore(dbPath, "wave36-rotated-passphrase-2027");
             var downgradeReport = await olderClientVault.InitializeWithMigrationReportAsync(ct);
             Assert.Equal(FoliumVaultMigrationOutcome.DowngradeDetected, downgradeReport.Outcome);
             Assert.Equal(99, downgradeReport.InitialSchemaVersion);
@@ -1134,8 +1132,8 @@ public sealed class FoliumCoreAndVaultTests
             Assert.NotNull(downgradeIssue);
             Assert.Equal(FoliumStartupRecoveryKind.DowngradeRequired, downgradeIssue!.Kind);
             Assert.False(downgradeIssue.CanRetry);
-            Assert.False(downgradeIssue.CanArchiveAndStartFresh);
             Assert.False(downgradeIssue.CanRestoreFromBackup);
+            Assert.False(Directory.Exists(Path.Combine(tempRoot, "recovery-archives")));
         }
         finally
         {

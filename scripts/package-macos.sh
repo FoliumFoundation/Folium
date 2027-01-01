@@ -86,7 +86,7 @@ echo "[1/6] Publishing Folium.Desktop (Release, osx-arm64, self-contained, singl
     -p:RestoreSources="${NUGET_CACHE_DIR}" \
     -p:NuGetAudit=false \
     -p:UsedAvaloniaProducts= \
-    -p:FoliumOfflineRuntimePackVersion=10.0.12 \
+    -p:FoliumOfflineRuntimePackVersion=10.0.16 \
     -p:CustomAfterMicrosoftCommonTargets="${APP_ROOT}/eng/OfflineRuntimePack.targets" \
     -p:InnvtBuildArtifactsBase="${ARTIFACTS_BASE}" \
     -p:PublishSingleFile=false \

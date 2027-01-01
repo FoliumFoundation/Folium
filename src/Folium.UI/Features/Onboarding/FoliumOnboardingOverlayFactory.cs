@@ -52,12 +52,14 @@ public static class FoliumOnboardingOverlayFactory
         bool isBusy,
         string? statusMessage,
         ICommand retryCommand,
+        ICommand restoreFromBackupCommand,
         ICommand archiveAndStartFreshCommand,
         ICommand quitCommand,
         ICommand? migrateLegacyCommand = null)
     {
         ArgumentNullException.ThrowIfNull(issue);
         ArgumentNullException.ThrowIfNull(retryCommand);
+        ArgumentNullException.ThrowIfNull(restoreFromBackupCommand);
         ArgumentNullException.ThrowIfNull(archiveAndStartFreshCommand);
         ArgumentNullException.ThrowIfNull(quitCommand);
 
@@ -80,13 +82,16 @@ public static class FoliumOnboardingOverlayFactory
             ArchiveDestinationPreview = issue.ArchiveDestinationPreview,
             CanRetry = issue.CanRetry,
             CanMigrateLegacyKey = issue.CanMigrateLegacyKey && migrateLegacyCommand is not null,
+            CanRestoreFromBackup = issue.CanRestoreFromBackup,
+            BackupSummaryPreview = issue.BackupSummaryPreview,
             CanArchiveAndStartFresh = issue.CanArchiveAndStartFresh,
             IsSolid = isSolid,
             IsBusy = isBusy,
-            BusyMessage = "Archiving your previous profile…",
+            BusyMessage = "Updating your recovery state…",
             StatusMessage = statusMessage,
             IsTechnicalDetailsExpanded = false,
             RetryCommand = retryCommand,
+            RestoreFromBackupCommand = restoreFromBackupCommand,
             MigrateLegacyCommand = migrateLegacyCommand,
             ArchiveAndStartFreshCommand = archiveAndStartFreshCommand,
             QuitCommand = quitCommand,
@@ -372,18 +377,25 @@ public static class FoliumOnboardingOverlayFactory
         bool isBusy,
         string? statusMessage,
         ICommand retryCommand,
+        ICommand restoreFromBackupCommand,
         ICommand archiveAndStartFreshCommand,
         ICommand quitCommand,
         ICommand? migrateLegacyCommand = null)
     {
         ArgumentNullException.ThrowIfNull(issue);
         ArgumentNullException.ThrowIfNull(retryCommand);
+        ArgumentNullException.ThrowIfNull(restoreFromBackupCommand);
         ArgumentNullException.ThrowIfNull(archiveAndStartFreshCommand);
         ArgumentNullException.ThrowIfNull(quitCommand);
 
-        var retryBtn = new Button { Name = "PART_RetryButton", Content = "Try Again", Command = retryCommand, IsEnabled = !isBusy };
-        var archiveBtn = new Button { Name = "PART_ArchiveButton", Content = "Archive & Start Fresh", Command = archiveAndStartFreshCommand, IsEnabled = !isBusy };
-        var quitBtn = new Button { Name = "PART_QuitButton", Content = "Quit", Command = quitCommand, IsEnabled = true };
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
+        if (issue.CanRetry)
+            actions.Children.Add(new Button { Name = "PART_RetryButton", Content = "Try Again", Command = retryCommand, IsEnabled = !isBusy });
+        if (issue.CanRestoreFromBackup)
+            actions.Children.Add(new Button { Name = "PART_RestoreBackupButton", Content = "Restore from Backup", Command = restoreFromBackupCommand, IsEnabled = !isBusy });
+        if (issue.CanArchiveAndStartFresh)
+            actions.Children.Add(new Button { Name = "PART_ArchiveButton", Content = "Archive & Start Fresh", Command = archiveAndStartFreshCommand, IsEnabled = !isBusy });
+        actions.Children.Add(new Button { Name = "PART_QuitButton", Content = "Quit", Command = quitCommand, IsEnabled = true });
 
         var techDetails = new Expander
         {
@@ -406,15 +418,26 @@ public static class FoliumOnboardingOverlayFactory
                 new TextBlock { Text = FoliumOnboardingContent.AppDisplayName, FontSize = 13, FontWeight = FontWeight.SemiBold, Opacity = 0.72 },
                 new TextBlock { Text = issue.ErrorTitle, FontSize = 20, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
                 new TextBlock { Text = issue.ErrorSummary, TextWrapping = TextWrapping.Wrap },
-                techDetails,
-                new WrapPanel { Orientation = Orientation.Horizontal, Children = { retryBtn, archiveBtn, quitBtn } },
             },
         };
 
+        if (issue.CanRestoreFromBackup && !string.IsNullOrWhiteSpace(issue.BackupSummaryPreview))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Name = "PART_BackupSummaryText",
+                Text = $"Latest encrypted backup: {issue.BackupSummaryPreview}",
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        stack.Children.Add(techDetails);
         if (!string.IsNullOrWhiteSpace(statusMessage))
         {
-            stack.Children.Insert(4, new TextBlock { Text = statusMessage, TextWrapping = TextWrapping.Wrap });
+            stack.Children.Add(new TextBlock { Text = statusMessage, TextWrapping = TextWrapping.Wrap });
         }
+
+        stack.Children.Add(actions);
 
         return new ScrollViewer
         {

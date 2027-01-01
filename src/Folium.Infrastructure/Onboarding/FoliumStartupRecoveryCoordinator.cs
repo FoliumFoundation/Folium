@@ -18,7 +18,7 @@ using Innvt.Framework.Contracts.Onboarding;
 namespace Folium.Infrastructure.Onboarding;
 
 /// <summary>
-/// Platform-neutral startup recovery classification mapped 1:1 to Framework Wave 34
+/// Platform-neutral startup recovery classification mapped 1:1 to Framework Wave 35
 /// <c>InnvtStartupRecoveryReason</c> in <c>LocalSource</c> builds and preserved in <c>OpenSource</c> builds.
 /// </summary>
 public enum FoliumStartupRecoveryKind
@@ -29,7 +29,18 @@ public enum FoliumStartupRecoveryKind
     ProfileCorruptOrLocked = 3,
     LegacyMigrationAvailable = 4,
     UnknownStartupFailure = 5,
+    DowngradeRequired = 6,
+    MigrationFailedRestored = 7,
+    BackupAvailable = 8,
 }
+
+/// <summary>Descriptor for the latest restorable encrypted backup (<c>*.innvtke1.json</c>) or verified pre-migration snapshot (<c>*.pre-v*.bak</c>).</summary>
+public sealed record FoliumRestorableBackupCandidate(
+    string FilePath,
+    string DisplaySummary,
+    bool IsPreMigrationSnapshot,
+    string? SnapshotManifestPath,
+    DateTimeOffset LastWriteUtc);
 
 /// <summary>
 /// Calm plain-English startup recovery descriptor keeping all technical/storage diagnostics
@@ -43,6 +54,9 @@ public sealed record FoliumStartupRecoveryIssue(
     string ArchiveDestinationPreview,
     bool CanRetry = true,
     bool CanMigrateLegacyKey = false,
+    bool CanRestoreFromBackup = false,
+    string? BackupSummaryPreview = null,
+    string? DiscoveredBackupPath = null,
     bool CanArchiveAndStartFresh = true);
 
 /// <summary>Outcome of safely archiving an unreadable local profile and resetting onboarding for a fresh start.</summary>
@@ -54,21 +68,33 @@ public sealed record FoliumArchiveAndResetOutcome(
     string StatusMessage,
     string? TechnicalError = null);
 
+/// <summary>Outcome of restoring a verified pre-migration snapshot or validating a restorable encrypted backup.</summary>
+public sealed record FoliumBackupRestoreOutcome(
+    bool Succeeded,
+    string? RestoredSourcePath,
+    string? ArchivedPreviousPath,
+    bool RoutedToFirstRunOnboarding,
+    string StatusMessage,
+    string? TechnicalError = null);
+
 /// <summary>
-/// Cross-platform Wave 34 startup health probe and reversible Archive-and-Start-Fresh recovery engine.
+/// Cross-platform Wave 35 startup health probe, restorable backup discovery, snapshot restore,
+/// and reversible Archive-and-Start-Fresh recovery engine.
 /// Ensures visible UI copy remains calm, jargon-free plain English while technical diagnostics stay
-/// collapsed by default, and guarantees <c>IInnvtOnboardingGate.ResetForFreshStart()</c> routes
-/// archived profiles cleanly into Wave 33 Visual Onboarding.
+/// collapsed by default, hides Archive &amp; Start Fresh on <c>DowngradeRequired</c>, promotes
+/// <c>Restore from Backup</c> when a backup or pre-migration snapshot is available, and guarantees
+/// <c>IInnvtOnboardingGate.ResetForFreshStart()</c> routes archived profiles cleanly into Wave 33 Visual Onboarding.
 /// </summary>
 public static class FoliumStartupRecoveryCoordinator
 {
     public const string ArchiveFolderName = "recovery-archives";
+    public const string SnapshotFolderName = "migration-snapshots";
     public const string DefaultVaultFileName = "folium-vault.db";
     private const int MinimumSqliteHeaderBytes = 100;
 
     /// <summary>
     /// Calm, plain-English visible recovery copy with zero raw storage/crypto jargon
-    /// (never exposes "keychain", "sqlcipher", "vault", "sqlite", or stack traces).
+    /// (never exposes "keychain", "sqlcipher", "vault", "sqlite", "pragma", "argon2", or stack traces).
     /// </summary>
     public static (string Title, string Summary) ResolveCalmCopy(FoliumStartupRecoveryKind kind) =>
         kind switch
@@ -81,10 +107,19 @@ public static class FoliumStartupRecoveryCoordinator
                 "Folium couldn't unlock your saved profile on this device right now. Your existing files are safe and unchanged — try again, safely archive them to start fresh, or quit."),
             FoliumStartupRecoveryKind.ProfileCorruptOrLocked => (
                 "We couldn't open your saved Folium profile",
-                "Another copy of Folium may still be closing, or saved profile data needs recovery. Your existing files have not been deleted — try again, safely archive them to start fresh, or quit."),
+                "Another copy of Folium may still be closing, or saved profile data needs recovery. Your existing files have not been deleted — restore from a backup, try again, safely archive them to start fresh, or quit."),
             FoliumStartupRecoveryKind.LegacyMigrationAvailable => (
                 "Your Folium profile needs a quick update",
                 "Folium found an earlier profile on this device that needs a one-time update. Keep your existing profile, or safely archive it to start fresh."),
+            FoliumStartupRecoveryKind.DowngradeRequired => (
+                "Update Folium to open your saved profile",
+                "This saved profile was created by a newer version of Folium. Your files are safe and untouched — install the latest version of Folium to continue without losing any data."),
+            FoliumStartupRecoveryKind.MigrationFailedRestored => (
+                "Update paused — your Folium profile is safe",
+                "An automatic profile update could not finish cleanly, so Folium restored your pre-update snapshot with zero data loss. Try again, restore from a backup, or inspect technical details."),
+            FoliumStartupRecoveryKind.BackupAvailable => (
+                "Restore your Folium profile",
+                "Folium couldn't open your saved profile, but a verified backup is ready to restore. Your existing files remain safe and unchanged."),
             _ => (
                 "Folium couldn't finish starting",
                 "Your saved files have not been changed. Try opening Folium again, safely archive your existing data to start fresh, or quit."),
@@ -99,9 +134,152 @@ public static class FoliumStartupRecoveryCoordinator
             FoliumStartupRecoveryKind.UnlockUnavailable => InnvtStartupRecoveryReason.KeychainUnavailable,
             FoliumStartupRecoveryKind.ProfileCorruptOrLocked => InnvtStartupRecoveryReason.ProfileCorruptOrLocked,
             FoliumStartupRecoveryKind.LegacyMigrationAvailable => InnvtStartupRecoveryReason.LegacyMigrationAvailable,
+            FoliumStartupRecoveryKind.DowngradeRequired => InnvtStartupRecoveryReason.DowngradeRequired,
+            FoliumStartupRecoveryKind.MigrationFailedRestored => InnvtStartupRecoveryReason.MigrationFailedRestored,
+            FoliumStartupRecoveryKind.BackupAvailable => InnvtStartupRecoveryReason.BackupAvailable,
             _ => InnvtStartupRecoveryReason.UnknownStartupFailure,
         };
 #endif
+
+    /// <summary>
+    /// Discovers the newest restorable encrypted backup (<c>*.innvtke1.json</c>) or verified
+    /// Wave 35 pre-migration snapshot (<c>*.pre-v*.bak</c> with matching <c>.sha384.json</c> manifest).
+    /// </summary>
+    public static FoliumRestorableBackupCandidate? DiscoverLatestRestorableBackup(
+        string workspaceRootDirectory,
+        string? additionalBackupDirectory = null)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceRootDirectory))
+            return null;
+
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceRootDirectory));
+        var candidates = new List<FoliumRestorableBackupCandidate>();
+
+        var backupDirs = new HashSet<string>(StringComparer.Ordinal);
+        backupDirs.Add(Path.Combine(normalizedRoot, "Backups"));
+        backupDirs.Add(Path.Combine(normalizedRoot, FoliumOnboardingContent.AppDisplayName, "Backups"));
+        if (!string.IsNullOrWhiteSpace(additionalBackupDirectory))
+        {
+            backupDirs.Add(Path.GetFullPath(additionalBackupDirectory));
+        }
+
+        foreach (var dir in backupDirs)
+        {
+            if (!Directory.Exists(dir))
+                continue;
+
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(dir, "*.innvtke1.json", SearchOption.TopDirectoryOnly))
+                {
+                    var info = new FileInfo(file);
+                    if (info.Length <= 0)
+                        continue;
+
+                    var sizeKb = Math.Max(1L, (info.Length + 1023L) / 1024L);
+                    var ts = info.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+                    candidates.Add(new FoliumRestorableBackupCandidate(
+                        FilePath: info.FullName,
+                        DisplaySummary: $"{info.Name} · {sizeKb} KB · {ts}",
+                        IsPreMigrationSnapshot: false,
+                        SnapshotManifestPath: null,
+                        LastWriteUtc: info.LastWriteTimeUtc));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Ignore inaccessible secondary backup directories during discovery.
+            }
+        }
+
+        var snapshotDir = Path.Combine(normalizedRoot, SnapshotFolderName);
+        if (Directory.Exists(snapshotDir))
+        {
+            try
+            {
+                foreach (var manifestPath in Directory.EnumerateFiles(snapshotDir, "*.pre-v*.sha384.json", SearchOption.TopDirectoryOnly))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+                    if (!doc.RootElement.TryGetProperty("snapshotFileName", out var snapNameEl) ||
+                        string.IsNullOrWhiteSpace(snapNameEl.GetString()))
+                    {
+                        continue;
+                    }
+
+                    var snapFile = Path.Combine(snapshotDir, Path.GetFileName(snapNameEl.GetString()!));
+                    if (!File.Exists(snapFile))
+                        continue;
+
+                    var info = new FileInfo(snapFile);
+                    var sizeKb = Math.Max(1L, (info.Length + 1023L) / 1024L);
+                    var targetVersion = doc.RootElement.TryGetProperty("targetSchemaVersion", out var vEl) ? vEl.GetInt32() : 0;
+                    var ts = info.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+                    var summary = targetVersion > 0
+                        ? $"Pre-update snapshot (before schema v{targetVersion}) · {sizeKb} KB · {ts}"
+                        : $"Pre-update snapshot · {sizeKb} KB · {ts}";
+
+                    candidates.Add(new FoliumRestorableBackupCandidate(
+                        FilePath: info.FullName,
+                        DisplaySummary: summary,
+                        IsPreMigrationSnapshot: true,
+                        SnapshotManifestPath: manifestPath,
+                        LastWriteUtc: info.LastWriteTimeUtc));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // Ignore unreadable snapshot manifests during discovery.
+            }
+        }
+
+        return candidates
+            .OrderByDescending(static c => c.LastWriteUtc)
+            .ThenByDescending(static c => c.FilePath, StringComparer.Ordinal)
+            .FirstOrDefault();
+    }
+
+    /// <summary>Maps a Wave 35 <see cref="FoliumVaultMigrationResult"/> into a calm single-surface recovery issue.</summary>
+    public static FoliumStartupRecoveryIssue? CreateIssueFromMigrationResult(
+        FoliumVaultMigrationResult result,
+        string workspaceRootDirectory,
+        string? additionalBackupDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.IsHealthy)
+            return null;
+
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceRootDirectory));
+        var archivePreview = Path.Combine(normalizedRoot, ArchiveFolderName);
+        var backup = DiscoverLatestRestorableBackup(normalizedRoot, additionalBackupDirectory);
+
+        if (result.Outcome == FoliumVaultMigrationOutcome.DowngradeDetected)
+        {
+            return BuildIssue(
+                FoliumStartupRecoveryKind.DowngradeRequired,
+                archivePreview,
+                $"Component: SchemaMigrationGuard\nOutcome: {result.Outcome}\nInitialSchemaVersion: {result.InitialSchemaVersion}\nSupportedSchemaVersion: {FoliumVaultStore.CurrentSchemaVersion}\nDetail: {result.DiagnosticMessage}",
+                backup: null);
+        }
+
+        if (result.Outcome == FoliumVaultMigrationOutcome.RestoredPreMigrationSnapshotAfterFailure)
+        {
+            return BuildIssue(
+                FoliumStartupRecoveryKind.MigrationFailedRestored,
+                archivePreview,
+                $"Component: SchemaMigrationGuard\nOutcome: {result.Outcome}\nRestoredFromSnapshot: {result.RestoredFromSnapshot}\nSnapshot: {result.PreMigrationSnapshotPath}\nSha384: {result.PreMigrationSnapshotSha384}\nDetail: {result.DiagnosticMessage}",
+                backup: backup);
+        }
+
+        var kind = backup is not null
+            ? FoliumStartupRecoveryKind.BackupAvailable
+            : FoliumStartupRecoveryKind.ProfileCorruptOrLocked;
+
+        return BuildIssue(
+            kind,
+            archivePreview,
+            $"Component: SchemaMigrationGuard\nOutcome: {result.Outcome}\nInitialSchemaVersion: {result.InitialSchemaVersion}\nDetail: {result.DiagnosticMessage}",
+            backup: backup);
+    }
 
     /// <summary>
     /// Synchronously probes local workspace, persisted onboarding state, and local proof storage files
@@ -110,7 +288,8 @@ public static class FoliumStartupRecoveryCoordinator
     public static FoliumStartupRecoveryIssue? EvaluateWorkspaceHealth(
         string workspaceRootDirectory,
         string stateDirectory,
-        string? vaultDatabasePath = null)
+        string? vaultDatabasePath = null,
+        string? additionalBackupDirectory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRootDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(stateDirectory);
@@ -118,6 +297,7 @@ public static class FoliumStartupRecoveryCoordinator
         var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceRootDirectory));
         var normalizedState = Path.TrimEndingDirectorySeparator(Path.GetFullPath(stateDirectory));
         var archivePreview = Path.Combine(normalizedRoot, ArchiveFolderName);
+        var backup = DiscoverLatestRestorableBackup(normalizedRoot, additionalBackupDirectory);
 
         // 1. Verify onboarding state file readability and JSON structure if present
         var onboardingStatePath = Path.Combine(normalizedState, "onboarding-state.v1.json");
@@ -127,9 +307,10 @@ public static class FoliumStartupRecoveryCoordinator
             if (stateError is not null)
             {
                 return BuildIssue(
-                    FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
+                    backup is not null ? FoliumStartupRecoveryKind.BackupAvailable : FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
                     archivePreview,
-                    $"Component: OnboardingStateStore\nPath: {onboardingStatePath}\nDetail: {stateError}");
+                    $"Component: OnboardingStateStore\nPath: {onboardingStatePath}\nDetail: {stateError}",
+                    backup);
             }
         }
 
@@ -145,9 +326,10 @@ public static class FoliumStartupRecoveryCoordinator
             if (kdfError is not null)
             {
                 return BuildIssue(
-                    FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
+                    backup is not null ? FoliumStartupRecoveryKind.BackupAvailable : FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
                     archivePreview,
-                    $"Component: LocalProfileKdfMetadata\nPath: {kdfPath}\nDetail: {kdfError}");
+                    $"Component: LocalProfileKdfMetadata\nPath: {kdfPath}\nDetail: {kdfError}",
+                    backup);
             }
         }
 
@@ -157,9 +339,10 @@ public static class FoliumStartupRecoveryCoordinator
             if (dbError is not null)
             {
                 return BuildIssue(
-                    FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
+                    backup is not null ? FoliumStartupRecoveryKind.BackupAvailable : FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
                     archivePreview,
-                    $"Component: LocalProfileStorage\nPath: {dbPath}\nDetail: {dbError}");
+                    $"Component: LocalProfileStorage\nPath: {dbPath}\nDetail: {dbError}",
+                    backup);
             }
         }
 
@@ -170,25 +353,232 @@ public static class FoliumStartupRecoveryCoordinator
     public static FoliumStartupRecoveryIssue CreateIssueFromException(
         Exception exception,
         string workspaceRootDirectory,
-        FoliumStartupRecoveryKind? kindOverride = null)
+        FoliumStartupRecoveryKind? kindOverride = null,
+        string? additionalBackupDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        if (exception is FoliumVaultMigrationException migrationEx)
+        {
+            return CreateIssueFromMigrationResult(migrationEx.Result, workspaceRootDirectory, additionalBackupDirectory)
+                ?? BuildIssue(
+                    FoliumStartupRecoveryKind.UnknownStartupFailure,
+                    Path.Combine(Path.GetFullPath(workspaceRootDirectory), ArchiveFolderName),
+                    $"Component: SchemaMigrationGuard\nException: {exception.GetType().FullName}\nMessage: {exception.Message}",
+                    DiscoverLatestRestorableBackup(workspaceRootDirectory, additionalBackupDirectory));
+        }
+
         var normalizedRoot = string.IsNullOrWhiteSpace(workspaceRootDirectory)
             ? Path.Combine(Path.GetTempPath(), "Folium")
             : Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceRootDirectory));
         var archivePreview = Path.Combine(normalizedRoot, ArchiveFolderName);
+        var backup = DiscoverLatestRestorableBackup(normalizedRoot, additionalBackupDirectory);
 
         var kind = kindOverride ?? exception switch
         {
             UnauthorizedAccessException => FoliumStartupRecoveryKind.PermissionDenied,
-            IOException or InvalidDataException or JsonException => FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
+            IOException or InvalidDataException or JsonException =>
+                backup is not null ? FoliumStartupRecoveryKind.BackupAvailable : FoliumStartupRecoveryKind.ProfileCorruptOrLocked,
             _ => FoliumStartupRecoveryKind.UnknownStartupFailure,
         };
 
         return BuildIssue(
             kind,
             archivePreview,
-            $"Component: StartupBootstrap\nException: {exception.GetType().FullName}\nMessage: {exception.Message}");
+            $"Component: StartupBootstrap\nException: {exception.GetType().FullName}\nMessage: {exception.Message}",
+            backup);
+    }
+
+    /// <summary>
+    /// Restores either a verified Wave 35 pre-migration snapshot (<c>*.pre-v*.bak</c> with SHA-384
+    /// manifest check) into the target database path or verifies &amp; prepares the newest encrypted
+    /// CNSA 2.0 backup (<c>*.innvtke1.json</c>), archiving any unreadable files non-destructively first.
+    /// </summary>
+    public static FoliumBackupRestoreOutcome RestoreLatestBackup(
+        string workspaceRootDirectory,
+        FoliumOnboardingCoordinator onboardingCoordinator,
+        string? vaultDatabasePath = null,
+        string? additionalBackupDirectory = null,
+        DateTimeOffset? timestampUtc = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRootDirectory);
+        ArgumentNullException.ThrowIfNull(onboardingCoordinator);
+
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceRootDirectory));
+        var candidate = DiscoverLatestRestorableBackup(normalizedRoot, additionalBackupDirectory);
+        if (candidate is null)
+        {
+            return new FoliumBackupRestoreOutcome(
+                Succeeded: false,
+                RestoredSourcePath: null,
+                ArchivedPreviousPath: null,
+                RoutedToFirstRunOnboarding: false,
+                StatusMessage: "No restorable backup was found on this device. Try again or safely archive your existing files to start fresh.");
+        }
+
+        if (candidate.IsPreMigrationSnapshot && candidate.SnapshotManifestPath is not null)
+        {
+            return RestorePreMigrationSnapshot(normalizedRoot, onboardingCoordinator, candidate, vaultDatabasePath, timestampUtc);
+        }
+
+        return RestoreEncryptedBackupArchive(normalizedRoot, onboardingCoordinator, candidate, timestampUtc);
+    }
+
+    private static FoliumBackupRestoreOutcome RestorePreMigrationSnapshot(
+        string normalizedRoot,
+        FoliumOnboardingCoordinator onboardingCoordinator,
+        FoliumRestorableBackupCandidate candidate,
+        string? vaultDatabasePath,
+        DateTimeOffset? timestampUtc)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(candidate.SnapshotManifestPath!));
+            var expectedSha384 = doc.RootElement.TryGetProperty("plaintextSha384", out var shaEl)
+                ? shaEl.GetString()
+                : null;
+            if (string.IsNullOrWhiteSpace(expectedSha384))
+            {
+                return new FoliumBackupRestoreOutcome(
+                    false, candidate.FilePath, null, false,
+                    "This backup snapshot couldn't be verified. Nothing was deleted — try another option or quit.",
+                    "Missing plaintextSha384 in snapshot manifest.");
+            }
+
+            var snapshotBytes = File.ReadAllBytes(candidate.FilePath);
+            var actualSha384 = Convert.ToHexStringLower(SHA384.HashData(snapshotBytes));
+            if (!string.Equals(actualSha384, expectedSha384, StringComparison.OrdinalIgnoreCase))
+            {
+                return new FoliumBackupRestoreOutcome(
+                    false, candidate.FilePath, null, false,
+                    "This backup snapshot failed its integrity check. Nothing was deleted — try archiving to start fresh or quit.",
+                    "Snapshot SHA-384 digest mismatch.");
+            }
+
+            var targetDbPath = string.IsNullOrWhiteSpace(vaultDatabasePath)
+                ? Path.Combine(normalizedRoot, DefaultVaultFileName)
+                : Path.GetFullPath(vaultDatabasePath);
+            var targetDir = Path.GetDirectoryName(targetDbPath)!;
+            Directory.CreateDirectory(targetDir);
+
+            // Preserve any damaged current DB before overwriting
+            string? archivedDamagedPath = null;
+            if (File.Exists(targetDbPath))
+            {
+                var stamp = (timestampUtc ?? DateTimeOffset.UtcNow).ToUniversalTime().ToString("yyyyMMdd-HHmmssfff'Z'", CultureInfo.InvariantCulture);
+                var quarantineDir = Path.Combine(normalizedRoot, ArchiveFolderName, $"{stamp}-pre-restore");
+                Directory.CreateDirectory(quarantineDir);
+                archivedDamagedPath = Path.Combine(quarantineDir, Path.GetFileName(targetDbPath));
+                File.Copy(targetDbPath, archivedDamagedPath, overwrite: true);
+            }
+
+            if (File.Exists(targetDbPath + "-wal"))
+                File.Delete(targetDbPath + "-wal");
+            if (File.Exists(targetDbPath + "-shm"))
+                File.Delete(targetDbPath + "-shm");
+
+            var tmp = Path.Combine(targetDir, $".restore-{Guid.NewGuid():N}.tmp");
+            try
+            {
+                File.WriteAllBytes(tmp, snapshotBytes);
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                File.Move(tmp, targetDbPath, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(tmp))
+                    File.Delete(tmp);
+            }
+
+            // If onboarding state itself was corrupt, reset onboarding cleanly so startup unblocks
+            var stateFile = Path.Combine(onboardingCoordinator.StateDirectory, "onboarding-state.v1.json");
+            var routedToOnboarding = false;
+            if (File.Exists(stateFile) && ProbeOnboardingStateFile(stateFile) is not null)
+            {
+                onboardingCoordinator.ResetForFreshStart();
+                routedToOnboarding = true;
+            }
+
+            return new FoliumBackupRestoreOutcome(
+                Succeeded: true,
+                RestoredSourcePath: candidate.FilePath,
+                ArchivedPreviousPath: archivedDamagedPath,
+                RoutedToFirstRunOnboarding: routedToOnboarding,
+                StatusMessage: "Your saved Folium profile was restored from the verified pre-update snapshot.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new FoliumBackupRestoreOutcome(
+                false, candidate.FilePath, null, false,
+                "We couldn't restore your backup right now. Nothing was deleted — try again or quit.",
+                ex.Message);
+        }
+    }
+
+    private static FoliumBackupRestoreOutcome RestoreEncryptedBackupArchive(
+        string normalizedRoot,
+        FoliumOnboardingCoordinator onboardingCoordinator,
+        FoliumRestorableBackupCandidate candidate,
+        DateTimeOffset? timestampUtc)
+    {
+        try
+        {
+            var rawJson = File.ReadAllText(candidate.FilePath, Encoding.UTF8);
+            var archive = FoliumPqcBackupService.DeserializeArchive(rawJson);
+            var envelopeBytes = Convert.FromBase64String(archive.EnvelopeBase64);
+            var actualSha512 = Convert.ToHexStringLower(SHA512.HashData(envelopeBytes));
+            if (!string.Equals(actualSha512, archive.CiphertextSha512Hex, StringComparison.OrdinalIgnoreCase))
+            {
+                return new FoliumBackupRestoreOutcome(
+                    false, candidate.FilePath, null, false,
+                    "This encrypted backup failed its integrity check. Nothing was deleted — try another option or quit.",
+                    "Encrypted backup SHA-512 ciphertext digest mismatch.");
+            }
+
+            // Archive unreadable local files (preserving Backups/ and migration-snapshots/!) and reset onboarding cleanly
+            var excluded = new HashSet<string>(StringComparer.Ordinal) { "Backups", SnapshotFolderName, FoliumOnboardingContent.AppDisplayName };
+            string? archivedDir = null;
+#if !INNVT_FRAMEWORK_OPENSOURCE
+            var archiveRes = ProfileArchiveCoordinator.ArchiveProfile(
+                profileDirectory: normalizedRoot,
+                excludedLeafNames: excluded,
+                timestampUtc: timestampUtc);
+            if (!archiveRes.Succeeded)
+            {
+                return new FoliumBackupRestoreOutcome(
+                    false, candidate.FilePath, null, false,
+                    "We couldn't prepare your workspace for backup restore right now. Nothing was deleted — try again or quit.",
+                    archiveRes.ErrorMessage);
+            }
+            archivedDir = archiveRes.ArchiveDirectoryPath;
+#else
+            var archiveOutcome = ArchiveAndResetOpenSource(normalizedRoot, onboardingCoordinator, timestampUtc ?? DateTimeOffset.UtcNow, excluded);
+            if (!archiveOutcome.Succeeded)
+            {
+                return new FoliumBackupRestoreOutcome(
+                    false, candidate.FilePath, null, false,
+                    archiveOutcome.StatusMessage,
+                    archiveOutcome.TechnicalError);
+            }
+            archivedDir = archiveOutcome.ArchiveDirectoryPath;
+#endif
+            Directory.CreateDirectory(onboardingCoordinator.StateDirectory);
+            onboardingCoordinator.ResetForFreshStart();
+
+            return new FoliumBackupRestoreOutcome(
+                Succeeded: true,
+                RestoredSourcePath: candidate.FilePath,
+                ArchivedPreviousPath: archivedDir,
+                RoutedToFirstRunOnboarding: true,
+                StatusMessage: "Your encrypted backup passed integrity verification and is ready to unlock in setup.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException)
+        {
+            return new FoliumBackupRestoreOutcome(
+                false, candidate.FilePath, null, false,
+                "We couldn't verify this backup file right now. Nothing was deleted — try again or quit.",
+                ex.Message);
+        }
     }
 
     /// <summary>
@@ -232,29 +622,37 @@ public static class FoliumStartupRecoveryCoordinator
             ArchivedFileCount: archiveResult.ArchivedRelativeFiles.Count,
             StatusMessage: "Your previous profile was safely archived. You can now set up Folium fresh.");
 #else
-        return ArchiveAndResetOpenSource(normalizedRoot, onboardingCoordinator, stampUtc);
+        return ArchiveAndResetOpenSource(normalizedRoot, onboardingCoordinator, stampUtc, extraExclusions: null);
 #endif
     }
 
     private static FoliumStartupRecoveryIssue BuildIssue(
         FoliumStartupRecoveryKind kind,
         string archivePreview,
-        string technicalDiagnostics)
+        string technicalDiagnostics,
+        FoliumRestorableBackupCandidate? backup)
     {
         var (title, summary) = ResolveCalmCopy(kind);
         var diagnostics =
             $"Timestamp (UTC): {DateTimeOffset.UtcNow:O}\n" +
             $"Classification: {kind}\n" +
             technicalDiagnostics;
+
+        var isDowngrade = kind == FoliumStartupRecoveryKind.DowngradeRequired;
+        var canRestore = !isDowngrade && backup is not null;
+
         return new FoliumStartupRecoveryIssue(
             Kind: kind,
             ErrorTitle: title,
             ErrorSummary: summary,
             TechnicalDiagnostics: diagnostics,
             ArchiveDestinationPreview: archivePreview,
-            CanRetry: true,
+            CanRetry: !isDowngrade,
             CanMigrateLegacyKey: kind == FoliumStartupRecoveryKind.LegacyMigrationAvailable,
-            CanArchiveAndStartFresh: true);
+            CanRestoreFromBackup: canRestore,
+            BackupSummaryPreview: canRestore ? backup!.DisplaySummary : null,
+            DiscoveredBackupPath: canRestore ? backup!.FilePath : null,
+            CanArchiveAndStartFresh: !isDowngrade);
     }
 
     private static string? ProbeOnboardingStateFile(string filePath)
@@ -342,7 +740,8 @@ public static class FoliumStartupRecoveryCoordinator
     private static FoliumArchiveAndResetOutcome ArchiveAndResetOpenSource(
         string normalizedRoot,
         FoliumOnboardingCoordinator onboardingCoordinator,
-        DateTimeOffset timestampUtc)
+        DateTimeOffset timestampUtc,
+        IReadOnlySet<string>? extraExclusions)
     {
         if (string.IsNullOrWhiteSpace(normalizedRoot) || normalizedRoot == Path.GetPathRoot(normalizedRoot))
         {
@@ -371,8 +770,11 @@ public static class FoliumStartupRecoveryCoordinator
                 foreach (var entry in Directory.EnumerateFileSystemEntries(normalizedRoot))
                 {
                     var leaf = Path.GetFileName(entry);
-                    if (string.Equals(leaf, ArchiveFolderName, StringComparison.Ordinal))
+                    if (string.Equals(leaf, ArchiveFolderName, StringComparison.Ordinal) ||
+                        (extraExclusions is not null && extraExclusions.Contains(leaf)))
+                    {
                         continue;
+                    }
 
                     MoveEntryOpenSource(normalizedRoot, entry, destDir, archived);
                 }

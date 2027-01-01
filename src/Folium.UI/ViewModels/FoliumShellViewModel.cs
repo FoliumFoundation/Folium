@@ -514,7 +514,8 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
         var issue = FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(
             _workspaceRootDirectory,
             _onboardingCoordinator.StateDirectory,
-            _vaultDatabasePath);
+            _vaultDatabasePath,
+            TryResolveAdditionalBackupDirectory());
         if (issue is not null)
         {
             ActiveRecoveryIssue = issue;
@@ -533,16 +534,32 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
         };
     }
 
+    private string? TryResolveAdditionalBackupDirectory()
+    {
+        try
+        {
+            return _onboardingCoordinator.ResolveActiveBackupDirectory();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     [RelayCommand]
     private void RetryStartupRecovery()
     {
         if (IsRecoveryBusy)
             return;
 
+        if (ActiveRecoveryIssue?.Kind == FoliumStartupRecoveryKind.DowngradeRequired)
+            return;
+
         var issue = FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(
             _workspaceRootDirectory,
             _onboardingCoordinator.StateDirectory,
-            _vaultDatabasePath);
+            _vaultDatabasePath,
+            TryResolveAdditionalBackupDirectory());
 
         if (issue is null)
         {
@@ -560,13 +577,64 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
         }
 
         ActiveRecoveryIssue = issue;
-        RecoveryStatusMessage = "Your saved profile still couldn't be opened. Try again, safely archive it to start fresh, or quit.";
+        RecoveryStatusMessage = "Your saved profile still couldn't be opened. Try again, restore from a backup, safely archive it to start fresh, or quit.";
+    }
+
+    [RelayCommand]
+    private void RestoreFromBackupFromRecovery()
+    {
+        if (IsRecoveryBusy)
+            return;
+
+        if (ActiveRecoveryIssue?.Kind == FoliumStartupRecoveryKind.DowngradeRequired)
+            return;
+
+        IsRecoveryBusy = true;
+        try
+        {
+            var outcome = FoliumStartupRecoveryCoordinator.RestoreLatestBackup(
+                _workspaceRootDirectory,
+                _onboardingCoordinator,
+                _vaultDatabasePath,
+                TryResolveAdditionalBackupDirectory());
+
+            if (!outcome.Succeeded)
+            {
+                RecoveryStatusMessage = outcome.StatusMessage;
+                return;
+            }
+
+            ActiveRecoveryIssue = null;
+            RecoveryStatusMessage = null;
+            RefreshOnboardingSummaries();
+
+            if (outcome.RoutedToFirstRunOnboarding)
+            {
+                ActiveOverlayMode = FoliumOnboardingOverlayMode.FirstRunOnboarding;
+                return;
+            }
+
+            var nextPhase = _onboardingCoordinator.EvaluateStartupPhase(hasReleaseHighlights: true);
+            ActiveOverlayMode = nextPhase switch
+            {
+                FoliumStartupPhase.FirstRun => FoliumOnboardingOverlayMode.FirstRunOnboarding,
+                FoliumStartupPhase.UpdateWhatsNew => FoliumOnboardingOverlayMode.WhatsNew,
+                _ => FoliumOnboardingOverlayMode.None,
+            };
+        }
+        finally
+        {
+            IsRecoveryBusy = false;
+        }
     }
 
     [RelayCommand]
     private void ArchiveAndStartFreshFromRecovery()
     {
         if (IsRecoveryBusy)
+            return;
+
+        if (ActiveRecoveryIssue?.Kind == FoliumStartupRecoveryKind.DowngradeRequired)
             return;
 
         IsRecoveryBusy = true;

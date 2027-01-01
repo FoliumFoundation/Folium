@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Folium / Innvt contributors.
 
+using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Folium.Core.Domain;
 using Folium.Desktop;
 using Folium.Infrastructure.Onboarding;
+using Folium.Infrastructure.Storage;
 using Folium.UI;
 using Folium.UI.Controls;
 using Folium.UI.ViewModels;
@@ -525,6 +527,141 @@ public sealed class FoliumSpatialShellTests
         {
             if (vm is not null)
                 await vm.DisposeAsync();
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Wave35_Calm_RestoreFromBackup_And_DowngradeProtection_Hierarchy_Render_Retina2x()
+    {
+        var outDir = ResolveArtifactsParityDir();
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-ui-wave35-{Guid.NewGuid():N}");
+        var stateDir = Path.Combine(tempRoot, "state");
+        var snapshotDir = Path.Combine(tempRoot, FoliumStartupRecoveryCoordinator.SnapshotFolderName);
+        Directory.CreateDirectory(stateDir);
+        Directory.CreateDirectory(snapshotDir);
+
+        // Seed a verified pre-migration snapshot (.pre-v2.bak + .sha384.json) AND a truncated corrupt DB
+        var dbPath = Path.Combine(tempRoot, FoliumStartupRecoveryCoordinator.DefaultVaultFileName);
+        var healthySnapshotBytes = new byte[4096];
+        System.Text.Encoding.UTF8.GetBytes("SQLite format 3\0").CopyTo(healthySnapshotBytes, 0);
+        var snapFileName = "folium-vault.db.pre-v2.20270101-120000000Z.bak";
+        var snapPath = Path.Combine(snapshotDir, snapFileName);
+        File.WriteAllBytes(snapPath, healthySnapshotBytes);
+        var snapSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA384.HashData(healthySnapshotBytes));
+        File.WriteAllText(
+            Path.Combine(snapshotDir, "folium-vault.db.pre-v2.20270101-120000000Z.sha384.json"),
+            $$"""{"schemaVersion":1,"applicationId":"com.folium.app","appVersion":"0.1.0","targetSchemaVersion":2,"plaintextSha384":"{{snapSha}}","snapshotFileName":"{{snapFileName}}","createdUtc":"2027-01-01T12:00:00Z"}""");
+
+        // Corrupt current DB triggers BackupAvailable with RestoreFromBackup promoted to primary & Archive calm secondary!
+        File.WriteAllBytes(dbPath, [1, 2, 3]);
+
+        FoliumShellViewModel? vmBackup = null;
+        FoliumShellViewModel? vmDowngrade = null;
+        try
+        {
+            HeadlessAvaloniaHarness.RunOnUiThread(() =>
+            {
+                // 1. Corrupt DB + verified snapshot -> BackupAvailable with Restore from Backup primary & resting Archive secondary!
+                vmBackup = FoliumShellViewModel.CreateWithStartupGate(
+                    stateDirectory: stateDir,
+                    currentAppVersion: "0.1.0",
+                    workspaceRootDirectory: tempRoot,
+                    vaultDatabasePath: dbPath);
+
+                Assert.Equal(FoliumOnboardingOverlayMode.StartupRecovery, vmBackup.ActiveOverlayMode);
+                Assert.NotNull(vmBackup.ActiveRecoveryIssue);
+                Assert.Equal(FoliumStartupRecoveryKind.BackupAvailable, vmBackup.ActiveRecoveryIssue!.Kind);
+                Assert.True(vmBackup.ActiveRecoveryIssue.CanRestoreFromBackup);
+                Assert.False(string.IsNullOrWhiteSpace(vmBackup.ActiveRecoveryIssue.BackupSummaryPreview));
+
+                var view = new MainShellView { DataContext = vmBackup };
+                var host = Assert.IsType<InnvtStartupRecoveryHost>(view.StartupGate.StartupRecoveryContent);
+                Assert.True(host.CanRestoreFromBackup);
+                Assert.False(string.IsNullOrWhiteSpace(host.BackupSummaryPreview));
+
+                // Render Desktop Dark, Desktop Light & Mobile 393x852 Retina 2x PNGs
+                using (var darkBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    view, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "16-desktop-wave35-restore-backup-dark-2x.png")))
+                {
+                    Assert.Equal(2560, darkBmp.Width);
+                    AssertNonBlankVisual(darkBmp, "Wave 35 Desktop Dark Restore from Backup");
+                }
+
+                // Verify resting button hierarchy inside visual tree (Restore=primary, Archive=secondary NOT destructive!)
+                var restoreBtn = host.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_RestoreBackupButton");
+                var archiveBtn = host.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ArchiveButton");
+                Assert.True(restoreBtn.IsVisible);
+                Assert.Contains("primary", restoreBtn.Classes);
+                Assert.True(archiveBtn.IsVisible);
+                Assert.Contains("secondary", archiveBtn.Classes);
+                Assert.DoesNotContain("destructive", archiveBtn.Classes);
+
+                vmBackup.ToggleThemeCommand.Execute(null);
+                using (var lightBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    view, 1280, 800, ThemeVariant.Light, Path.Combine(outDir, "17-desktop-wave35-restore-backup-light-2x.png")))
+                {
+                    Assert.Equal(2560, lightBmp.Width);
+                    AssertNonBlankVisual(lightBmp, "Wave 35 Desktop Light Restore from Backup");
+                }
+
+                vmBackup.ToggleThemeCommand.Execute(null);
+                using (var mobileBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    view, 393, 852, ThemeVariant.Dark, Path.Combine(outDir, "18-mobile-wave35-restore-backup-393x852-dark-2x.png")))
+                {
+                    Assert.Equal(786, mobileBmp.Width);
+                    AssertNonBlankVisual(mobileBmp, "Wave 35 Mobile 393x852 Restore from Backup");
+                }
+
+                // Execute Restore from Backup -> restores exact snapshot bytes & routes cleanly out of StartupRecovery!
+                vmBackup.RestoreFromBackupFromRecoveryCommand.Execute(null);
+                Assert.NotEqual(FoliumOnboardingOverlayMode.StartupRecovery, vmBackup.ActiveOverlayMode);
+                Assert.Equal(healthySnapshotBytes, File.ReadAllBytes(dbPath));
+
+                // 2. DowngradeRequired -> hides Archive & Start Fresh AND Try Again, keeping calm Quit + Technical details!
+                var downgradeReport = new FoliumVaultMigrationResult(
+                    FoliumVaultMigrationOutcome.DowngradeDetected,
+                    InitialSchemaVersion: 99,
+                    FinalSchemaVersion: 99,
+                    AppliedVersions: Array.Empty<int>(),
+                    PreMigrationSnapshotPath: null,
+                    PreMigrationSnapshotSha384: null,
+                    IntegrityCheckPassed: true,
+                    RestoredFromSnapshot: false,
+                    DiagnosticMessage: "Database schema v99 is newer than max supported v2 in com.folium.app.");
+                var downgradeIssue = FoliumStartupRecoveryCoordinator.CreateIssueFromMigrationResult(downgradeReport, tempRoot)!;
+
+                vmDowngrade = FoliumShellViewModel.CreateForStartupRecovery(downgradeIssue, workspaceRootDirectory: tempRoot);
+                var downgradeView = new MainShellView { DataContext = vmDowngrade };
+                var downgradeHost = Assert.IsType<InnvtStartupRecoveryHost>(downgradeView.StartupGate.StartupRecoveryContent);
+                Assert.Equal(InnvtStartupRecoveryReason.DowngradeRequired, downgradeHost.Reason);
+                Assert.False(downgradeHost.CanRetry);
+                Assert.False(downgradeHost.CanArchiveAndStartFresh);
+                Assert.False(downgradeHost.CanRestoreFromBackup);
+
+                using (var dgBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    downgradeView, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "19-desktop-wave35-downgrade-protection-dark-2x.png")))
+                {
+                    Assert.Equal(2560, dgBmp.Width);
+                    AssertNonBlankVisual(dgBmp, "Wave 35 Desktop Dark Downgrade Protection");
+                }
+
+                var dgArchiveBtn = downgradeHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ArchiveButton");
+                var dgRetryBtn = downgradeHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_RetryButton");
+                var dgQuitBtn = downgradeHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_QuitButton");
+                Assert.False(dgArchiveBtn.IsVisible);
+                Assert.False(dgRetryBtn.IsVisible);
+                Assert.True(dgQuitBtn.IsVisible);
+                Assert.True(dgQuitBtn.IsEnabled);
+            });
+        }
+        finally
+        {
+            if (vmBackup is not null)
+                await vmBackup.DisposeAsync();
+            if (vmDowngrade is not null)
+                await vmDowngrade.DisposeAsync();
             if (Directory.Exists(tempRoot))
                 Directory.Delete(tempRoot, recursive: true);
         }

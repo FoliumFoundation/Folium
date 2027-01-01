@@ -11,10 +11,14 @@ using Folium.Infrastructure.AI;
 using Folium.Infrastructure.Memory;
 using Folium.Infrastructure.Onboarding;
 using Folium.Infrastructure.Storage;
+using Innvt.Framework.Abstractions.Lifecycle;
 using Innvt.Framework.Abstractions.Onboarding;
+using Innvt.Framework.Abstractions.Security;
 using Innvt.Framework.AI.Abstractions;
 using Innvt.Framework.AI.Ava;
 using Innvt.Framework.Contracts.Crypto;
+using Innvt.Framework.Core.Protection;
+using Innvt.Framework.Core.Recovery;
 using Microsoft.Data.Sqlite;
 
 namespace Folium.Core.Tests;
@@ -1018,6 +1022,194 @@ public sealed class FoliumCoreAndVaultTests
         {
             if (Directory.Exists(tempRoot))
                 Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Wave35_ZeroLoss_SqlCipher_Migrations_Snapshots_RollbackRestore_Downgrade_And_Rekey_Work()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-wave35-db-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        var dbPath = Path.Combine(tempRoot, FoliumStartupRecoveryCoordinator.DefaultVaultFileName);
+
+        try
+        {
+            var engine = new FoliumCredentialEngine();
+            var fixture = FoliumSampleWorkspaceFixture.CreateDeterministic(engine);
+            var vault = new FoliumVaultStore(dbPath, "wave35-initial-passphrase-2027");
+
+            // 1. Automatic forward migration 0 -> v2 with SHA-384 snapshot & integrity check
+            var initReport = await vault.InitializeWithMigrationReportAsync(ct);
+            Assert.Equal(FoliumVaultMigrationOutcome.Migrated, initReport.Outcome);
+            Assert.Equal(0, initReport.InitialSchemaVersion);
+            Assert.Equal(FoliumVaultStore.CurrentSchemaVersion, initReport.FinalSchemaVersion);
+            Assert.Equal([1, 2], initReport.AppliedVersions);
+            Assert.True(initReport.IntegrityCheckPassed);
+            Assert.NotNull(initReport.PreMigrationSnapshotPath);
+            Assert.True(File.Exists(initReport.PreMigrationSnapshotPath));
+            Assert.False(string.IsNullOrWhiteSpace(initReport.PreMigrationSnapshotSha384));
+
+            await vault.UpsertIdentityAsync(fixture.HolderProfile, ct);
+            foreach (var cred in fixture.HolderCredentials)
+            {
+                var res = engine.VerifyCredentialOffline(cred);
+                await vault.UpsertCredentialAsync(cred, res.Status, ct);
+            }
+
+            // 2. Re-running migrations when already at v2 is a clean UpToDate no-op
+            var upToDateReport = await vault.InitializeWithMigrationReportAsync(ct);
+            Assert.Equal(FoliumVaultMigrationOutcome.UpToDate, upToDateReport.Outcome);
+            Assert.Equal(FoliumVaultStore.CurrentSchemaVersion, upToDateReport.FinalSchemaVersion);
+
+            // 3. Failed v3 migration MUST roll back & restore pre-migration snapshot with ZERO data loss!
+            var failingMigrations = FoliumVaultStore.CreateCanonicalMigrations().Concat(
+            [
+                new InnvtSqlMigration(
+                    targetVersion: 3,
+                    name: "003_simulated_broken_upgrade",
+                    description: "Simulates a mid-migration failure to verify automatic zero-loss snapshot restore.",
+                    sqlScript: "DELETE FROM proof_credentials; INVALID SQL SYNTAX HERE;"),
+            ]).ToArray();
+
+            var failedReport = await vault.RunProtectedMigrationsAsync(failingMigrations, ct);
+            Assert.Equal(FoliumVaultMigrationOutcome.RestoredPreMigrationSnapshotAfterFailure, failedReport.Outcome);
+            Assert.True(failedReport.RestoredFromSnapshot);
+            Assert.True(failedReport.IntegrityCheckPassed);
+            Assert.Equal(FoliumVaultStore.CurrentSchemaVersion, failedReport.FinalSchemaVersion);
+
+            var recoveryIssueAfterFail = FoliumStartupRecoveryCoordinator.CreateIssueFromMigrationResult(failedReport, tempRoot);
+            Assert.NotNull(recoveryIssueAfterFail);
+            Assert.Equal(FoliumStartupRecoveryKind.MigrationFailedRestored, recoveryIssueAfterFail!.Kind);
+            Assert.True(recoveryIssueAfterFail.CanRestoreFromBackup);
+            Assert.False(string.IsNullOrWhiteSpace(recoveryIssueAfterFail.BackupSummaryPreview));
+
+            // Confirm ALL data survived intact after automatic restore!
+            var reopenedAfterRestore = new FoliumVaultStore(dbPath, "wave35-initial-passphrase-2027");
+            var restoredId = await reopenedAfterRestore.LoadPrimaryIdentityAsync(ct);
+            Assert.NotNull(restoredId);
+            Assert.Equal(fixture.HolderProfile.DidUri, restoredId!.DidUri);
+            var restoredHits = await reopenedAfterRestore.SearchCredentialsAsync("Godha", ct: ct);
+            Assert.Single(restoredHits);
+
+            // 4. Snapshot-protected SQLCipher re-keying via InnvtDatabaseRekeyCoordinator
+            var rekeyReport = await reopenedAfterRestore.RekeyPassphraseAsync("wave35-rotated-passphrase-2027", ct);
+            Assert.True(rekeyReport.IsHealthy, rekeyReport.DiagnosticMessage);
+            Assert.True(rekeyReport.IntegrityCheckPassed);
+            Assert.NotNull(rekeyReport.PreMigrationSnapshotPath);
+
+            // Old passphrase rejected; new passphrase decrypts exact data!
+            var oldPassVault = new FoliumVaultStore(dbPath, "wave35-initial-passphrase-2027");
+            await Assert.ThrowsAsync<SqliteException>(() => oldPassVault.InitializeAsync(ct));
+
+            var rotatedVault = new FoliumVaultStore(dbPath, "wave35-rotated-passphrase-2027");
+            var rotatedId = await rotatedVault.LoadPrimaryIdentityAsync(ct);
+            Assert.NotNull(rotatedId);
+            Assert.Equal(fixture.HolderProfile.DidUri, rotatedId!.DidUri);
+            Assert.Single(await rotatedVault.SearchCredentialsAsync("Godha", ct: ct));
+
+            // Verify snapshot retention retains at most DefaultRetainedSnapshots (3)
+            var manifests = Directory.GetFiles(rotatedVault.SnapshotDirectory, "*.pre-v*.sha384.json");
+            Assert.InRange(manifests.Length, 1, FoliumVaultStore.DefaultRetainedSnapshots);
+
+            // 5. Downgrade protection: schema v99 MUST fail closed with DowngradeDetected -> DowngradeRequired (no Archive button!)
+            var futureMigrations = FoliumVaultStore.CreateCanonicalMigrations().Concat(
+            [
+                new InnvtSqlMigration(
+                    targetVersion: 99,
+                    name: "099_future_folium_schema",
+                    description: "Simulates a newer Folium version schema to test downgrade protection.",
+                    sqlScript: "CREATE TABLE IF NOT EXISTS future_v99_marker (id INTEGER PRIMARY KEY);"),
+            ]).ToArray();
+            var futureReport = await rotatedVault.RunProtectedMigrationsAsync(futureMigrations, ct);
+            Assert.Equal(FoliumVaultMigrationOutcome.Migrated, futureReport.Outcome);
+            Assert.Equal(99, futureReport.FinalSchemaVersion);
+
+            var olderClientVault = new FoliumVaultStore(dbPath, "wave35-rotated-passphrase-2027");
+            var downgradeReport = await olderClientVault.InitializeWithMigrationReportAsync(ct);
+            Assert.Equal(FoliumVaultMigrationOutcome.DowngradeDetected, downgradeReport.Outcome);
+            Assert.Equal(99, downgradeReport.InitialSchemaVersion);
+
+            var downgradeIssue = FoliumStartupRecoveryCoordinator.CreateIssueFromMigrationResult(downgradeReport, tempRoot);
+            Assert.NotNull(downgradeIssue);
+            Assert.Equal(FoliumStartupRecoveryKind.DowngradeRequired, downgradeIssue!.Kind);
+            Assert.False(downgradeIssue.CanRetry);
+            Assert.False(downgradeIssue.CanArchiveAndStartFresh);
+            Assert.False(downgradeIssue.CanRestoreFromBackup);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Wave35_CustodyUpgradeMasterKeyProvider_Promotes_Local0600_To_OsKeychain_With_Zero_Secret_Loss()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-wave35-custody-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            // 1. Ad-hoc build stores a protected secret using Local0600MasterKeyProvider
+            using var adHocStorage = FoliumKeyCustodyCoordinator.CreateSecureStorage(tempRoot, osCustodyProvider: null);
+            await adHocStorage.SetAsync("folium.holder.backup.key.ref", "sovereign-key-continuity-2027");
+            Assert.Equal("sovereign-key-continuity-2027", await adHocStorage.GetAsync("folium.holder.backup.key.ref"));
+
+            var custodyDir = Path.Combine(tempRoot, FoliumKeyCustodyCoordinator.CustodyFolderName);
+            var legacyKeyFile = new Local0600MasterKeyProvider(custodyDir, InnvtSecureStorageCustodyMode.MacOsAdHocLocal0600).KeyFilePath;
+            Assert.True(File.Exists(legacyKeyFile));
+
+            // 2. Upgrade to Team-ID signed OS custody: CustodyUpgradeMasterKeyProvider promotes exact 32B KEK atomically!
+            var mockOsProvider = new InMemoryCustodyTransferProvider(InnvtSecureStorageCustodyMode.MacOsDataProtectionKeychain);
+            using var upgradedStorage = FoliumKeyCustodyCoordinator.CreateSecureStorage(tempRoot, osCustodyProvider: mockOsProvider);
+
+            var readAfterUpgrade = await upgradedStorage.GetAsync("folium.holder.backup.key.ref");
+            Assert.Equal("sovereign-key-continuity-2027", readAfterUpgrade);
+            Assert.True(mockOsProvider.HasStoredKey);
+            Assert.False(File.Exists(legacyKeyFile));
+            Assert.True(File.Exists(FoliumKeyCustodyCoordinator.ResolveUpgradeMarkerPath(tempRoot)));
+
+            // 3. Subsequent launches read cleanly from OS custody with zero data loss
+            using var thirdLaunchStorage = FoliumKeyCustodyCoordinator.CreateSecureStorage(tempRoot, osCustodyProvider: mockOsProvider);
+            Assert.Equal("sovereign-key-continuity-2027", await thirdLaunchStorage.GetAsync("folium.holder.backup.key.ref"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    private sealed class InMemoryCustodyTransferProvider(InnvtSecureStorageCustodyMode mode) : ICustodyTransferMasterKeyProvider
+    {
+        private byte[]? _key;
+
+        public InnvtSecureStorageCustodyMode CustodyMode => mode;
+        public bool HasStoredKey => _key is not null;
+
+        public MasterKeyOutcome TryReadMasterKey(InnvtAppIdentity identity, string accountName) =>
+            _key is null ? MasterKeyOutcome.NotFound(mode) : MasterKeyOutcome.Success(_key, mode);
+
+        public MasterKeyOutcome GetOrCreateMasterKey(InnvtAppIdentity identity, string accountName)
+        {
+            _key ??= RandomNumberGenerator.GetBytes(MasterKeyOutcome.ExpectedMasterKeyBytes);
+            return MasterKeyOutcome.Success(_key, mode);
+        }
+
+        public MasterKeyOutcome TryStoreExistingMasterKey(InnvtAppIdentity identity, string accountName, ReadOnlySpan<byte> masterKey)
+        {
+            _key = masterKey.ToArray();
+            return MasterKeyOutcome.Success(_key, mode);
+        }
+
+        public bool TryDeleteMasterKey(InnvtAppIdentity identity, string accountName, out MasterKeyCustodyStatus status, out int osStatus)
+        {
+            _key = null;
+            status = MasterKeyCustodyStatus.Success;
+            osStatus = 0;
+            return true;
         }
     }
 }

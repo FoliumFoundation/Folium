@@ -303,7 +303,7 @@ public sealed class ArchitectureGuardTests
         Assert.Contains("onboardingCoordinator.ResetForFreshStart()", recoveryCoord, StringComparison.Ordinal);
 
         // Calm visible recovery copy MUST contain zero raw storage/crypto jargon
-        string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "pragma", "argon2"];
+        string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "pragma", "argon2", "database"];
         foreach (Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind kind in Enum.GetValues<Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind>())
         {
             if (kind == Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind.None)
@@ -316,5 +316,36 @@ public sealed class ArchitectureGuardTests
                 Assert.DoesNotContain(term, summary, StringComparison.OrdinalIgnoreCase);
             }
         }
+    }
+
+    [Fact]
+    public void Wave35_ZeroLoss_Migrations_Rekey_CustodyUpgrade_RestoreFromBackup_And_Sdk100405_Are_Enforced()
+    {
+        var appRoot = ResolveAppRoot();
+        var vaultStore = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Storage", "FoliumVaultStore.cs"));
+        var keyCustody = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Storage", "FoliumKeyCustodyCoordinator.cs"));
+        var overlayFactory = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Features", "Onboarding", "FoliumOnboardingOverlayFactory.cs"));
+        var globalJson = File.ReadAllText(Path.Combine(appRoot, "global.json"));
+
+        // Wave 35 zero-loss automatic DB migrations & SQLCipher StateChange key re-application across snapshot close/reopen
+        Assert.Contains("InnvtDatabaseMigrationRunner", vaultStore, StringComparison.Ordinal);
+        Assert.Contains("InnvtContractDatabaseMigrationRunner", vaultStore, StringComparison.Ordinal);
+        Assert.Contains("InnvtDatabaseRekeyCoordinator", vaultStore, StringComparison.Ordinal);
+        Assert.Contains("InnvtContractDatabaseRekeyCoordinator", vaultStore, StringComparison.Ordinal);
+        Assert.Contains("conn.StateChange +=", vaultStore, StringComparison.Ordinal);
+        Assert.Contains("LegacyBaselineVersionProbeAsync", vaultStore, StringComparison.Ordinal);
+
+        // Wave 35 key custody upgrade continuity (ad-hoc 0600 -> Team-ID signed OS keychain)
+        Assert.Contains("CustodyUpgradeMasterKeyProvider", keyCustody, StringComparison.Ordinal);
+        Assert.Contains("Local0600MasterKeyProvider", keyCustody, StringComparison.Ordinal);
+
+        // Wave 35 Restore from Backup & calm hierarchy bindings
+        Assert.Contains("CanRestoreFromBackup", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("BackupSummaryPreview", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("RestoreFromBackupCommand", overlayFactory, StringComparison.Ordinal);
+
+        // Toolchain lockstep: .NET 10.0.405 + official Xcode 27.3 workload 10.0.405.2
+        Assert.Contains("\"version\": \"10.0.405\"", globalJson, StringComparison.Ordinal);
+        Assert.Contains("\"workloadVersion\": \"10.0.405.2\"", globalJson, StringComparison.Ordinal);
     }
 }

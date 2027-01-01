@@ -77,6 +77,8 @@ public partial class MainShellView : UserControl
 
     public ContentControl SettingsOverlay => SettingsOverlayHost;
 
+    public bool UseReducedMotionForOverlays { get; init; }
+
     private void BindViewModelEvents()
     {
         if (_boundViewModel is not null)
@@ -171,21 +173,24 @@ public partial class MainShellView : UserControl
                         vm.IsSolidGlass,
                         vm.IsEnterpriseMode,
                         isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
-                        args => vm.CompleteFirstRunOnboarding(args));
+                        args => vm.CompleteFirstRunOnboarding(args),
+                        isReducedMotion: UseReducedMotionForOverlays);
 #else
                     FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
                         vm.OnboardingCoordinator,
                         vm.IsSolidGlass,
                         vm.IsEnterpriseMode,
                         isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
-                        (provider, customPath, cadence) => vm.CompleteFirstRunOnboarding(provider, customPath, cadence));
+                        (provider, customPath, cadence) => vm.CompleteFirstRunOnboarding(provider, customPath, cadence),
+                        isReducedMotion: UseReducedMotionForOverlays);
 #endif
                 break;
 
             case FoliumOnboardingOverlayMode.WhatsNew:
                 StartupGateHost.WhatsNewContent = FoliumOnboardingOverlayFactory.BuildWhatsNewDialog(
                     vm.IsSolidGlass,
-                    () => vm.DismissWhatsNewOverlay());
+                    () => vm.DismissWhatsNewOverlay(),
+                    isReducedMotion: UseReducedMotionForOverlays);
                 break;
 
             case FoliumOnboardingOverlayMode.SettingsBackup:
@@ -193,14 +198,16 @@ public partial class MainShellView : UserControl
                     vm.OnboardingCoordinator,
                     vm.IsSolidGlass,
                     () => vm.CompleteSettingsBackupUpdate(),
-                    () => vm.CloseSettingsOverlay());
+                    () => vm.CloseSettingsOverlay(),
+                    isReducedMotion: UseReducedMotionForOverlays);
                 break;
 
             case FoliumOnboardingOverlayMode.SettingsTerms:
                 SettingsOverlayHost.Content = FoliumOnboardingOverlayFactory.BuildTermsReviewSheet(
                     vm.OnboardingCoordinator,
                     vm.IsSolidGlass,
-                    () => vm.CloseSettingsOverlay());
+                    () => vm.CloseSettingsOverlay(),
+                    isReducedMotion: UseReducedMotionForOverlays);
                 break;
         }
     }
@@ -246,6 +253,20 @@ public partial class MainShellView : UserControl
             }
             if (vm.ActiveOverlayMode is FoliumOnboardingOverlayMode.SettingsBackup or FoliumOnboardingOverlayMode.SettingsTerms)
             {
+                if (vm.ActiveOverlayMode == FoliumOnboardingOverlayMode.SettingsTerms
+                    && SettingsOverlayHost.Content is Visual settingsVisual)
+                {
+                    var fullTermsModal = settingsVisual.GetVisualDescendants()
+                        .OfType<Grid>()
+                        .FirstOrDefault(static g => g.Name == "PART_FullTermsOverlay" && g.IsVisible);
+                    if (fullTermsModal is not null)
+                    {
+                        fullTermsModal.IsVisible = false;
+                        e.Handled = true;
+                        return;
+                    }
+                }
+
                 vm.CloseSettingsOverlay();
                 e.Handled = true;
                 return;

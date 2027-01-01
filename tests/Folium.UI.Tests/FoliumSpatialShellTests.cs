@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Folium / Innvt contributors.
 
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Folium.Core.Domain;
 using Folium.Desktop;
@@ -11,6 +15,7 @@ using Folium.Infrastructure.Onboarding;
 using Folium.Infrastructure.Storage;
 using Folium.UI;
 using Folium.UI.Controls;
+using Folium.UI.Features.Onboarding;
 using Folium.UI.ViewModels;
 using Folium.UI.Views;
 using Innvt.Framework.Abstractions.Lifecycle;
@@ -259,7 +264,9 @@ public sealed class FoliumSpatialShellTests
             Assert.True(InnvtApplicationConfigurator.TryGetConfiguredDisplayName(app, out var configuredName));
             Assert.Equal("Folium", configuredName);
             Assert.Equal(3, app.Resources.MergedDictionaries.Count);
-            Assert.Equal(4, app.Styles.Count);
+            Assert.Equal(5, app.Styles.Count);
+            Assert.True(app.TryFindResource("InnvtCalmDisclosureToggleTheme", ThemeVariant.Dark, out var calmTheme));
+            Assert.IsType<ControlTheme>(calmTheme);
 
             vm = new FoliumShellViewModel();
         });
@@ -307,10 +314,8 @@ public sealed class FoliumSpatialShellTests
                     }
 
                     // Advance host to Step 2 (WhatsApp-Style Backup Choice) and render Desktop & Mobile Retina 2x
-                    var flowHost = (view.StartupGate.OnboardingContent as Avalonia.Visual)?.GetVisualDescendants().OfType<InnvtOnboardingFlowHost>().FirstOrDefault()
-                        ?? (view.StartupGate.OnboardingContent as Avalonia.Controls.Grid)?.Children.OfType<InnvtOnboardingFlowHost>().FirstOrDefault();
-                    Assert.NotNull(flowHost);
-                    flowHost!.CurrentStep = InnvtOnboardingStep.Backup;
+                    var flowHost = Assert.IsType<InnvtOnboardingFlowHost>(view.StartupGate.OnboardingContent);
+                    flowHost.CurrentStep = InnvtOnboardingStep.Backup;
 
                     using (var backupBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
                         view, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "10-desktop-wave33-onboarding-backup-dark-2x.png")))
@@ -665,6 +670,239 @@ public sealed class FoliumSpatialShellTests
                 await vmBackup.DisposeAsync();
             if (vmDowngrade is not null)
                 await vmDowngrade.DisposeAsync();
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Wave37_DraggableOverlayChrome_GoogleStyleTermsSheet_SuppressesFluentBlue_And_RendersRetina2x()
+    {
+        var outDir = ResolveArtifactsParityDir();
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-ui-wave37-{Guid.NewGuid():N}");
+        var stateDir = Path.Combine(tempRoot, "state");
+        Directory.CreateDirectory(stateDir);
+
+        FoliumShellViewModel? vm = null;
+        try
+        {
+            HeadlessAvaloniaHarness.RunOnUiThread(() =>
+            {
+                static void AssertDragStripReady(Control root, string label)
+                {
+                    var strip = root.GetVisualDescendants()
+                        .OfType<Border>()
+                        .FirstOrDefault(static b => b.Name == "PART_WindowDragStrip");
+                    Assert.True(strip is not null, $"{label} missing PART_WindowDragStrip.");
+                    Assert.True(strip!.IsHitTestVisible, $"{label} PART_WindowDragStrip must be hit-test visible.");
+                    Assert.True(strip.Height >= 44d, $"{label} PART_WindowDragStrip height {strip.Height} < 44px.");
+                    Assert.Equal(Brushes.Transparent, strip.Background);
+                    if (OperatingSystem.IsMacOS())
+                    {
+                        Assert.True(strip.Margin.Left >= 78d, $"{label} PART_WindowDragStrip left margin {strip.Margin.Left} < 78px traffic light inset.");
+                    }
+                }
+
+                static void AssertNotFluentBlue(IBrush? brush, string label)
+                {
+                    if (brush is ISolidColorBrush solid)
+                    {
+                        var c = solid.Color;
+                        var isFluentBlue = c.A > 180 && c.R < 50 && c.B > 170;
+                        Assert.False(isFluentBlue, $"{label} unexpectedly rendered Fluent checked blue #{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}.");
+                    }
+                }
+
+                static void SettleWindow(Window win)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    win.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    win.UpdateLayout();
+                }
+
+                // 1. Verify DisclosureAndNotice.axaml registered InnvtCalmDisclosureToggleTheme on Application
+                Assert.NotNull(Application.Current);
+                Assert.True(Application.Current!.TryFindResource("InnvtCalmDisclosureToggleTheme", ThemeVariant.Dark, out var calmTheme));
+                Assert.IsType<ControlTheme>(calmTheme);
+
+                // 2. Verify Onboarding Step 1 (construction-time IsReducedMotion=true): draggable chrome, calm disclosure in Dark & Light, highlights & Full Terms Sheet
+                var coordinator = new FoliumOnboardingCoordinator(stateDir, localBackupFallbackRoot: tempRoot, currentAppVersion: "0.1.0");
+                foreach (var theme in new[] { ThemeVariant.Dark, ThemeVariant.Light })
+                {
+                    var flowHost = FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
+                        coordinator,
+                        isSolid: false,
+                        initialEnterpriseDesk: false,
+                        setEnterprisePerspective: _ => { },
+                        onCompleted: _ => { },
+                        isReducedMotion: true);
+
+                    var win = new Window
+                    {
+                        Width = 1280,
+                        Height = 800,
+                        RequestedThemeVariant = theme,
+                        Content = flowHost,
+                    };
+                    try
+                    {
+                        win.Show();
+                        SettleWindow(win);
+                        AssertDragStripReady(flowHost, $"Onboarding ({theme})");
+
+                        var toggle = flowHost.GetVisualDescendants().OfType<ToggleButton>().First(b => b.Name == "PART_AgreementToggle");
+                        var body = flowHost.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_AgreementBody");
+                        var overlay = flowHost.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "PART_FullTermsOverlay");
+                        Assert.False(body.IsVisible);
+                        Assert.False(overlay.IsVisible);
+
+                        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        SettleWindow(win);
+                        Assert.True(toggle.IsChecked);
+                        Assert.True(body.IsVisible);
+
+                        var toggleBorder = toggle.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_DisclosureToggleBorder");
+                        AssertNotFluentBlue(toggle.Background, $"Toggle ({theme})");
+                        AssertNotFluentBlue(toggleBorder.Background, $"ToggleBorder ({theme})");
+
+                        Assert.NotNull(flowHost.GetVisualDescendants().OfType<Grid>().FirstOrDefault(g => g.Name == "PART_TermsHighlight_0"));
+                        Assert.NotNull(flowHost.GetVisualDescendants().OfType<Grid>().FirstOrDefault(g => g.Name == "PART_TermsHighlight_3"));
+
+                        var readMore = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ReadFullTermsButton");
+                        readMore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        SettleWindow(win);
+                        Assert.True(flowHost.IsFullTermsOpen);
+                        Assert.True(overlay.IsVisible);
+
+                        var openUrlBtn = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_OpenFullTermsUrlButton");
+                        Assert.True(openUrlBtn.IsVisible);
+                        var fullDoc = flowHost.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "PART_FullTermsDocumentText").Text ?? string.Empty;
+                        Assert.Contains("https://folium.innvt.in/terms", fullDoc, StringComparison.Ordinal);
+                        Assert.DoesNotContain("Pre-Release Template", fullDoc, StringComparison.OrdinalIgnoreCase);
+
+                        var closeTerms = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_CloseFullTermsButton");
+                        closeTerms.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        SettleWindow(win);
+                        Assert.False(flowHost.IsFullTermsOpen);
+                        Assert.False(overlay.IsVisible);
+                    }
+                    finally
+                    {
+                        win.Content = null;
+                        win.Close();
+                        Dispatcher.UIThread.RunJobs();
+                    }
+                }
+
+                // 3. Verify Startup Recovery, What's New, Settings Backup, and Settings Terms (incl. nested Full Terms Sheet) expose draggable PART_WindowDragStrip
+                var sampleRecoveryIssue = FoliumStartupRecoveryCoordinator.CreateIssueFromException(
+                    new IOException("Simulated locked workspace"), tempRoot);
+                var noopCmd = new CommunityToolkit.Mvvm.Input.RelayCommand(() => { });
+                var recoveryHost = FoliumOnboardingOverlayFactory.BuildStartupRecoveryHost(
+                    sampleRecoveryIssue,
+                    isSolid: false,
+                    isBusy: false,
+                    statusMessage: null,
+                    retryCommand: noopCmd,
+                    restoreFromBackupCommand: noopCmd,
+                    quitCommand: noopCmd);
+                var whatsNew = FoliumOnboardingOverlayFactory.BuildWhatsNewDialog(isSolid: false, onContinue: () => { }, isReducedMotion: true);
+                var settingsBackup = FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(coordinator, isSolid: false, onSaved: () => { }, onCancelled: () => { }, isReducedMotion: true);
+                var settingsTerms = FoliumOnboardingOverlayFactory.BuildTermsReviewSheet(coordinator, isSolid: false, onClose: () => { }, isReducedMotion: true);
+
+                foreach (var (name, control) in new (string, Control)[]
+                         {
+                             ("StartupRecovery", recoveryHost),
+                             ("WhatsNew", whatsNew),
+                             ("SettingsBackup", settingsBackup),
+                             ("SettingsTerms", settingsTerms),
+                         })
+                {
+                    var win = new Window { Width = 1280, Height = 800, RequestedThemeVariant = ThemeVariant.Dark, Content = control };
+                    try
+                    {
+                        win.Show();
+                        SettleWindow(win);
+                        AssertDragStripReady(control, name);
+
+                        if (name == "SettingsTerms")
+                        {
+                            var readMore = control.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ReadFullTermsButton");
+                            var fullOverlay = control.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "PART_FullTermsOverlay");
+                            Assert.False(fullOverlay.IsVisible);
+                            readMore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            SettleWindow(win);
+                            Assert.True(fullOverlay.IsVisible);
+                            Assert.Contains("https://folium.innvt.in/terms", control.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "PART_FullTermsDocumentText").Text ?? string.Empty, StringComparison.Ordinal);
+
+                            var doneBtn = control.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_DoneFullTermsButton");
+                            doneBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            SettleWindow(win);
+                            Assert.False(fullOverlay.IsVisible);
+                        }
+                    }
+                    finally
+                    {
+                        win.Content = null;
+                        win.Close();
+                        Dispatcher.UIThread.RunJobs();
+                    }
+                }
+
+                // 4. Render Retina 2x visual parity captures for Wave 37 Expanded Terms (Dark/Light/Mobile) & Full Terms Sheet
+                vm = FoliumShellViewModel.CreateWithStartupGate(stateDir, "0.1.0");
+                var shellView = new MainShellView { UseReducedMotionForOverlays = true, DataContext = vm };
+                var mountedHost = Assert.IsType<InnvtOnboardingFlowHost>(shellView.StartupGate.OnboardingContent);
+
+                // Expand agreement card via welcome step and capture Desktop Dark, Desktop Light & Mobile
+                var welcomeCard = mountedHost.GetVisualDescendants().OfType<InnvtExpandableAgreementCard>().FirstOrDefault();
+                if (welcomeCard is null)
+                {
+                    // Force template materialization once via first render, then expand
+                    using var _ = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                        shellView, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "20-desktop-wave37-onboarding-welcome-collapsed-dark-2x.png"));
+                    welcomeCard = mountedHost.GetVisualDescendants().OfType<InnvtExpandableAgreementCard>().First();
+                }
+
+                welcomeCard.IsExpanded = true;
+                using (var expandedDark = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    shellView, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "21-desktop-wave37-onboarding-terms-expanded-dark-2x.png")))
+                {
+                    Assert.Equal(2560, expandedDark.Width);
+                    AssertNonBlankVisual(expandedDark, "Wave 37 Desktop Dark Terms Expanded");
+                }
+
+                vm.ToggleThemeCommand.Execute(null);
+                using (var expandedLight = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    shellView, 1280, 800, ThemeVariant.Light, Path.Combine(outDir, "22-desktop-wave37-onboarding-terms-expanded-light-2x.png")))
+                {
+                    Assert.Equal(2560, expandedLight.Width);
+                    AssertNonBlankVisual(expandedLight, "Wave 37 Desktop Light Terms Expanded");
+                }
+
+                vm.ToggleThemeCommand.Execute(null);
+                mountedHost.IsFullTermsOpen = true;
+                using (var fullSheetDark = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    shellView, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "23-desktop-wave37-full-terms-sheet-dark-2x.png")))
+                {
+                    Assert.Equal(2560, fullSheetDark.Width);
+                    AssertNonBlankVisual(fullSheetDark, "Wave 37 Desktop Dark Full Terms Sheet");
+                }
+
+                mountedHost.IsFullTermsOpen = false;
+                using (var mobileExpanded = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    shellView, 393, 852, ThemeVariant.Dark, Path.Combine(outDir, "24-mobile-wave37-onboarding-terms-393x852-dark-2x.png")))
+                {
+                    Assert.Equal(786, mobileExpanded.Width);
+                    AssertNonBlankVisual(mobileExpanded, "Wave 37 Mobile 393x852 Dark Terms Expanded");
+                }
+            });
+        }
+        finally
+        {
+            if (vm is not null)
+                await vm.DisposeAsync();
             if (Directory.Exists(tempRoot))
                 Directory.Delete(tempRoot, recursive: true);
         }

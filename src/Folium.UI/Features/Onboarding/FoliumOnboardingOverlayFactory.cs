@@ -5,15 +5,19 @@ using System.Windows.Input;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using Folium.Infrastructure.Onboarding;
 using Folium.UI.Controls;
 #if !INNVT_FRAMEWORK_OPENSOURCE
 using Innvt.Framework.Abstractions.Onboarding;
 using Innvt.Framework.Avalonia.Controls;
+using Innvt.Framework.Avalonia.Presentation;
 #else
 using Innvt.Framework.Contracts.Avalonia;
 using Innvt.Framework.Contracts.Onboarding;
@@ -22,12 +26,17 @@ using Innvt.Framework.Contracts.Onboarding;
 namespace Folium.UI.Features.Onboarding;
 
 /// <summary>
-/// Builds cross-platform Wave 33 onboarding, What's New, backup preference, and Terms &amp; Self-Custody
-/// Privacy review overlays for Folium using Framework shared controls in <c>LocalSource</c> builds and
-/// Apache-2.0 <see cref="InnvtOssOnboardingView"/> / contract fallbacks in <c>OpenSource</c> builds.
+/// Builds cross-platform Wave 33/37 onboarding, What's New, startup recovery, backup preference,
+/// and Google-style Terms &amp; Privacy overlays for Folium with draggable top window chrome
+/// (<c>PART_WindowDragStrip</c>) and empty-backdrop <c>BeginMoveDrag</c> across macOS/Windows/Linux,
+/// using Framework shared controls in <c>LocalSource</c> builds and Apache-2.0 contracts in
+/// <c>OpenSource</c> builds.
 /// </summary>
 public static class FoliumOnboardingOverlayFactory
 {
+    private const double OverlayDragStripHeight = 44d;
+    private const double MacOsTrafficLightLeftInset = 78d;
+
     private static async Task<string?> PickFolderFromControlAsync(Control anchor)
     {
         var topLevel = TopLevel.GetTopLevel(anchor);
@@ -43,6 +52,95 @@ public static class FoliumOnboardingOverlayFactory
         }).ConfigureAwait(true);
 
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+    }
+
+    private static Border CreateOverlayWindowDragStrip()
+    {
+#if !INNVT_FRAMEWORK_OPENSOURCE
+        var leftInset = OperatingSystem.IsMacOS() ? InnvtWindowChrome.MacOsTrafficLightLeftInset : 0d;
+#else
+        var leftInset = OperatingSystem.IsMacOS() ? MacOsTrafficLightLeftInset : 0d;
+#endif
+        var strip = new Border
+        {
+            Name = "PART_WindowDragStrip",
+            Height = OverlayDragStripHeight,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(leftInset, 0d, 0d, 0d),
+            Background = Brushes.Transparent,
+            IsHitTestVisible = true,
+            ZIndex = 3,
+        };
+        strip.PointerPressed += static (sender, e) =>
+        {
+            if (sender is Visual visual)
+            {
+                TryBeginMoveDrag(visual, e);
+            }
+        };
+        return strip;
+    }
+
+    private static void AttachEmptyBackdropDrag(Control backdrop)
+    {
+        backdrop.PointerPressed += static (sender, e) =>
+        {
+            if (sender is Visual visual && !IsFromInteractiveDescendant(e.Source as Visual))
+            {
+                TryBeginMoveDrag(visual, e);
+            }
+        };
+    }
+
+    private static void TryBeginMoveDrag(Visual visual, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(visual).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (TopLevel.GetTopLevel(visual) is Window window)
+        {
+            e.Handled = true;
+            window.BeginMoveDrag(e);
+        }
+    }
+
+    private static bool IsFromInteractiveDescendant(Visual? source)
+    {
+        for (var current = source; current is not null; current = current.GetVisualParent())
+        {
+            if (current is Button or ToggleButton or TextBox or ScrollBar or Thumb or CheckBox or RadioButton or ComboBox)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryParseHttpUri(string? url, out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
+        {
+            return false;
+        }
+
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
     }
 
 #if !INNVT_FRAMEWORK_OPENSOURCE
@@ -93,12 +191,13 @@ public static class FoliumOnboardingOverlayFactory
         };
     }
 
-    public static Control BuildOnboardingFlowHost(
+    public static InnvtOnboardingFlowHost BuildOnboardingFlowHost(
         FoliumOnboardingCoordinator coordinator,
         bool isSolid,
         bool initialEnterpriseDesk,
         Action<bool> setEnterprisePerspective,
-        Action<InnvtOnboardingCompletionArgs> onCompleted)
+        Action<InnvtOnboardingCompletionArgs> onCompleted,
+        bool isReducedMotion = false)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(setEnterprisePerspective);
@@ -124,6 +223,9 @@ public static class FoliumOnboardingOverlayFactory
             StoryItems = FoliumOnboardingContent.StoryItems,
             TermsSummary = FoliumOnboardingContent.TermsSummary,
             FullAgreementText = FoliumOnboardingContent.FullAgreementText,
+            FullTermsBody = FoliumOnboardingContent.FullAgreementText,
+            FullTermsUrl = FoliumOnboardingContent.FullTermsUrl,
+            TermsHighlights = FoliumOnboardingContent.TermsHighlights,
             DetectedLocations = coordinator.DetectBackupLocations(),
             SelectedBackupProvider = state.BackupProvider == InnvtBackupProvider.InnvtOneFuture
                 ? InnvtBackupProvider.LocalOnly
@@ -134,7 +236,7 @@ public static class FoliumOnboardingOverlayFactory
             QuickStartSubtitle = "Switch freely between your Individual Portfolio and Enterprise Verification Desk anytime.",
             FinishButtonText = "Open Folium",
             IsSolid = isSolid,
-            IsReducedMotion = false,
+            IsReducedMotion = isReducedMotion,
             ProductQuickStartContent = BuildPerspectiveQuickStart(initialEnterpriseDesk, setEnterprisePerspective),
         };
 
@@ -150,12 +252,15 @@ public static class FoliumOnboardingOverlayFactory
 
         host.OnboardingCompleted += (_, args) => onCompleted(args);
 
-        var backdrop = new Grid();
-        backdrop.Children.Add(host);
-        return backdrop;
+        // Return InnvtOnboardingFlowHost directly with zero outer wrapper so Framework Wave 37
+        // PART_WindowDragStrip and empty-backdrop BeginMoveDrag span the full window unobstructed.
+        return host;
     }
 
-    public static Control BuildWhatsNewDialog(bool isSolid, Action onContinue)
+    public static InnvtWhatsNewDialog BuildWhatsNewDialog(
+        bool isSolid,
+        Action onContinue,
+        bool isReducedMotion = false)
     {
         ArgumentNullException.ThrowIfNull(onContinue);
 
@@ -172,7 +277,7 @@ public static class FoliumOnboardingOverlayFactory
             },
             Release = FoliumOnboardingContent.CurrentRelease,
             IsSolid = isSolid,
-            IsReducedMotion = false,
+            IsReducedMotion = isReducedMotion,
         };
         dialog.ContinueRequested += (_, _) => onContinue();
         return dialog;
@@ -182,7 +287,8 @@ public static class FoliumOnboardingOverlayFactory
         FoliumOnboardingCoordinator coordinator,
         bool isSolid,
         Action onSaved,
-        Action onCancelled)
+        Action onCancelled,
+        bool isReducedMotion = false)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(onSaved);
@@ -201,7 +307,7 @@ public static class FoliumOnboardingOverlayFactory
             ShowBackButton = false,
             ContinueButtonText = "Save Backup Destination",
             SetupLaterButtonText = "Cancel",
-            IsReducedMotion = false,
+            IsReducedMotion = isReducedMotion,
         };
 
         var errorText = new TextBlock
@@ -240,17 +346,20 @@ public static class FoliumOnboardingOverlayFactory
 
         step.SetupLaterRequested += (_, _) => onCancelled();
 
-        return WrapModalGlassSurface(isSolid, new StackPanel
-        {
-            Spacing = 10,
-            Children = { step, errorText },
-        });
+        return CreateDraggableModalOverlay(
+            isSolid,
+            new StackPanel
+            {
+                Spacing = 10,
+                Children = { step, errorText },
+            });
     }
 
     public static Control BuildTermsReviewSheet(
         FoliumOnboardingCoordinator coordinator,
         bool isSolid,
-        Action onClose)
+        Action onClose,
+        bool isReducedMotion = false)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(onClose);
@@ -260,9 +369,19 @@ public static class FoliumOnboardingOverlayFactory
             Name = "FoliumSettingsTermsCard",
             SummaryText = $"{FoliumOnboardingContent.TermsSummary} ({coordinator.TermsAcceptanceSummary})",
             FullAgreementText = FoliumOnboardingContent.FullAgreementText,
+            FullTermsBody = FoliumOnboardingContent.FullAgreementText,
+            FullTermsUrl = FoliumOnboardingContent.FullTermsUrl,
+            TermsHighlights = FoliumOnboardingContent.TermsHighlights,
             IsExpanded = true,
-            IsReducedMotion = false,
+            IsReducedMotion = isReducedMotion,
         };
+
+        var fullTermsOverlay = BuildSettingsFullTermsModal(
+            isSolid,
+            FoliumOnboardingContent.FullAgreementText,
+            FoliumOnboardingContent.FullTermsUrl);
+
+        agreementCard.ReadFullTermsRequested += (_, _) => fullTermsOverlay.IsVisible = true;
 
         var closeBtn = new Button
         {
@@ -273,25 +392,190 @@ public static class FoliumOnboardingOverlayFactory
             Padding = new Thickness(20, 8),
         };
         closeBtn.Classes.Add("primary");
-        AutomationProperties.SetName(closeBtn, "Close Terms and Self-Custody Privacy sheet");
+        AutomationProperties.SetName(closeBtn, "Close Terms and Privacy sheet");
         closeBtn.Click += (_, _) => onClose();
 
-        return WrapModalGlassSurface(isSolid, new StackPanel
-        {
-            Spacing = 14,
-            Children =
+        return CreateDraggableModalOverlay(
+            isSolid,
+            new StackPanel
             {
-                new TextBlock
+                Spacing = 14,
+                Children =
                 {
-                    Text = "Terms & Cryptographic Self-Custody Privacy",
-                    FontSize = 20,
-                    FontWeight = FontWeight.SemiBold,
-                    TextWrapping = TextWrapping.Wrap,
+                    new TextBlock
+                    {
+                        Text = "Terms, User Agreement & Privacy",
+                        FontSize = 20,
+                        FontWeight = FontWeight.SemiBold,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    agreementCard,
+                    closeBtn,
                 },
-                agreementCard,
-                closeBtn,
             },
-        });
+            nestedModalOverlay: fullTermsOverlay);
+    }
+
+    private static Grid BuildSettingsFullTermsModal(bool isSolid, string fullTermsBody, string? fullTermsUrl)
+    {
+        var overlay = new Grid
+        {
+            Name = "PART_FullTermsOverlay",
+            IsVisible = false,
+            ZIndex = 20,
+        };
+
+        var scrim = new Border
+        {
+            Name = "PART_FullTermsScrim",
+            Background = new SolidColorBrush(Color.FromArgb(172, 7, 14, 14)),
+        };
+        scrim.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(scrim).Properties.IsLeftButtonPressed)
+            {
+                e.Handled = true;
+                overlay.IsVisible = false;
+            }
+        };
+
+        var title = new TextBlock
+        {
+            Name = "PART_FullTermsTitle",
+            Text = "Terms, User Agreement & Privacy",
+            FontSize = 17,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        var openUrlBtn = new Button
+        {
+            Name = "PART_OpenFullTermsUrlButton",
+            Content = "Open in Browser",
+            MinHeight = 36,
+            Padding = new Thickness(12, 6),
+            IsVisible = TryParseHttpUri(fullTermsUrl, out _),
+        };
+        openUrlBtn.Classes.Add("subtle");
+        openUrlBtn.Click += async (_, _) =>
+        {
+            if (TryParseHttpUri(fullTermsUrl, out var uri) && uri is not null && TopLevel.GetTopLevel(openUrlBtn) is { } topLevel)
+            {
+                try
+                {
+                    await topLevel.Launcher.LaunchUriAsync(uri);
+                }
+                catch
+                {
+                    // Host OS launcher failure never throws out of modal UI.
+                }
+            }
+        };
+
+        var closeBtn = new Button
+        {
+            Name = "PART_CloseFullTermsButton",
+            Content = "Close",
+            MinHeight = 40,
+            Padding = new Thickness(14, 8),
+        };
+        closeBtn.Classes.Add("subtle");
+        AutomationProperties.SetName(closeBtn, "Close Terms & Privacy");
+        closeBtn.Click += (_, _) => overlay.IsVisible = false;
+
+        var doneBtn = new Button
+        {
+            Name = "PART_DoneFullTermsButton",
+            Content = "Done",
+            MinHeight = 40,
+            Padding = new Thickness(20, 8),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        doneBtn.Classes.Add("primary");
+        AutomationProperties.SetName(doneBtn, "Done reading Terms & Privacy");
+        doneBtn.Click += (_, _) => overlay.IsVisible = false;
+
+        var docText = new TextBlock
+        {
+            Name = "PART_FullTermsDocumentText",
+            Text = fullTermsBody,
+            FontSize = 13,
+            LineHeight = 22,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        var headerActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children = { openUrlBtn, closeBtn },
+        };
+        var headerGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(20, 14),
+        };
+        Grid.SetColumn(title, 0);
+        Grid.SetColumn(headerActions, 1);
+        headerGrid.Children.Add(title);
+        headerGrid.Children.Add(headerActions);
+
+        var topDivider = new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(40, 148, 163, 184)) };
+        var bottomDivider = new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(40, 148, 163, 184)) };
+
+        var scroller = new ScrollViewer
+        {
+            Name = "PART_FullTermsSheetScroller",
+            MaxHeight = 430,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new Border
+            {
+                Padding = new Thickness(20, 16),
+                Child = docText,
+            },
+        };
+
+        var footerWrap = new Border
+        {
+            Padding = new Thickness(20, 12),
+            Child = doneBtn,
+        };
+
+        var sheetGrid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto"),
+        };
+        var topBlock = new StackPanel { Children = { headerGrid, topDivider } };
+        Grid.SetRow(topBlock, 0);
+        Grid.SetRow(scroller, 2);
+        Grid.SetRow(bottomDivider, 3);
+        Grid.SetRow(footerWrap, 4);
+        sheetGrid.Children.Add(topBlock);
+        sheetGrid.Children.Add(scroller);
+        sheetGrid.Children.Add(bottomDivider);
+        sheetGrid.Children.Add(footerWrap);
+
+        var sheet = new GlassSurface
+        {
+            Name = "PART_FullTermsSheet",
+            IsSolid = isSolid,
+            IsElevated = true,
+            MaxWidth = 620,
+            MaxHeight = 620,
+            Margin = new Thickness(20, 48, 20, 20),
+            CornerRadius = new CornerRadius(20),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = sheetGrid,
+        };
+
+        overlay.Children.Add(scrim);
+        overlay.Children.Add(sheet);
+        return overlay;
     }
 
     private static Control BuildPerspectiveQuickStart(bool initialEnterpriseDesk, Action<bool> setEnterprisePerspective)
@@ -306,7 +590,7 @@ public static class FoliumOnboardingOverlayFactory
         var enterpriseRadio = new RadioButton
         {
             Name = "PART_FoliumQuickStartEnterprise",
-            Content = "Enterprise Verification Desk — Offline batch & Dual-Key Shotokan Belt verification",
+            Content = "Enterprise Verification Desk — Local batch & Dual-Key VC 2.0 credential verification",
             GroupName = "FoliumOnboardingPerspective",
             IsChecked = initialEnterpriseDesk,
         };
@@ -335,15 +619,20 @@ public static class FoliumOnboardingOverlayFactory
         };
     }
 
-    private static Control WrapModalGlassSurface(bool isSolid, Control content)
+    private static Grid CreateDraggableModalOverlay(bool isSolid, Control content, Control? nestedModalOverlay = null)
     {
         var scrim = new Border
         {
+            Name = "PART_SettingsOverlayScrim",
             Background = new SolidColorBrush(Color.FromArgb(156, 7, 14, 14)),
+            ZIndex = 0,
         };
+        var dragStrip = CreateOverlayWindowDragStrip();
         var surface = new GlassSurface
         {
+            Name = "PART_SettingsModalSurface",
             IsSolid = isSolid,
+            IsElevated = true,
             CornerRadius = new CornerRadius(20),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(22),
@@ -355,17 +644,65 @@ public static class FoliumOnboardingOverlayFactory
 
         var scroller = new ScrollViewer
         {
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            Name = "PART_SettingsOverlayScroller",
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            ZIndex = 2,
             Content = new Grid
             {
-                Margin = new Thickness(16),
+                Margin = new Thickness(16, 48, 16, 20),
                 Children = { surface },
             },
         };
-        return new Grid { Children = { scrim, scroller } };
+
+        AttachEmptyBackdropDrag(scrim);
+        AttachEmptyBackdropDrag(scroller);
+
+        var root = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Children = { scrim, scroller, dragStrip },
+        };
+        if (nestedModalOverlay is not null)
+        {
+            root.Children.Add(nestedModalOverlay);
+        }
+
+        return root;
     }
 #else
+    private static Grid WrapOpenSourceDraggableOverlay(string rootName, Control body)
+    {
+        var backdrop = new Border
+        {
+            Name = "PART_BackdropDragSurface",
+            Background = Brushes.Transparent,
+            ZIndex = 0,
+        };
+        var dragStrip = CreateOverlayWindowDragStrip();
+        var scroller = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            ZIndex = 2,
+            Content = new Grid
+            {
+                Margin = new Thickness(16, 48, 16, 20),
+                Children = { body },
+            },
+        };
+        AttachEmptyBackdropDrag(backdrop);
+        AttachEmptyBackdropDrag(scroller);
+        return new Grid
+        {
+            Name = rootName,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Children = { backdrop, scroller, dragStrip },
+        };
+    }
+
     public static Control BuildStartupRecoveryHost(
         FoliumStartupRecoveryIssue issue,
         bool isSolid,
@@ -430,13 +767,7 @@ public static class FoliumOnboardingOverlayFactory
 
         stack.Children.Add(actions);
 
-        return new ScrollViewer
-        {
-            Name = "FoliumStartupRecoveryHost",
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
-        };
+        return WrapOpenSourceDraggableOverlay("FoliumStartupRecoveryHost", stack);
     }
 
     public static Control BuildOnboardingFlowHost(
@@ -444,7 +775,8 @@ public static class FoliumOnboardingOverlayFactory
         bool isSolid,
         bool initialEnterpriseDesk,
         Action<bool> setEnterprisePerspective,
-        Action<InnvtContractBackupProvider, string?, InnvtContractBackupCadence> onCompleted)
+        Action<InnvtContractBackupProvider, string?, InnvtContractBackupCadence> onCompleted,
+        bool isReducedMotion = false)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(onCompleted);
@@ -455,10 +787,13 @@ public static class FoliumOnboardingOverlayFactory
             FoliumOnboardingContent.FullAgreementText);
         view.Completed += (_, provider) =>
             onCompleted(provider, view.CustomFolderPath, InnvtContractBackupCadence.Daily);
-        return view;
+        return WrapOpenSourceDraggableOverlay("FoliumOnboardingFlowHost", view);
     }
 
-    public static Control BuildWhatsNewDialog(bool isSolid, Action onContinue)
+    public static Control BuildWhatsNewDialog(
+        bool isSolid,
+        Action onContinue,
+        bool isReducedMotion = false)
     {
         var release = FoliumOnboardingContent.CurrentRelease;
         var continueButton = new Button
@@ -482,14 +817,15 @@ public static class FoliumOnboardingOverlayFactory
             stack.Children.Add(new TextBlock { Text = $"{item.Title}: {item.Summary}", TextWrapping = TextWrapping.Wrap });
         }
         stack.Children.Add(continueButton);
-        return new ScrollViewer { Content = stack };
+        return WrapOpenSourceDraggableOverlay("FoliumWhatsNewDialog", stack);
     }
 
     public static Control BuildBackupPreferencesSheet(
         FoliumOnboardingCoordinator coordinator,
         bool isSolid,
         Action onSaved,
-        Action onCancelled)
+        Action onCancelled,
+        bool isReducedMotion = false)
     {
         var box = new TextBox
         {
@@ -507,31 +843,34 @@ public static class FoliumOnboardingOverlayFactory
         };
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => onCancelled();
-        return new StackPanel
-        {
-            Spacing = 10,
-            Margin = new Thickness(24),
-            MaxWidth = 560,
-            Children =
+        return WrapOpenSourceDraggableOverlay(
+            "FoliumSettingsBackupOverlay",
+            new StackPanel
             {
-                new TextBlock { Text = "Encrypted Backup Destination", FontSize = 18, FontWeight = FontWeight.SemiBold },
-                box,
-                save,
-                cancel,
-            },
-        };
+                Spacing = 10,
+                Margin = new Thickness(24),
+                MaxWidth = 560,
+                Children =
+                {
+                    new TextBlock { Text = "Encrypted Backup Destination", FontSize = 18, FontWeight = FontWeight.SemiBold },
+                    box,
+                    save,
+                    cancel,
+                },
+            });
     }
 
     public static Control BuildTermsReviewSheet(
         FoliumOnboardingCoordinator coordinator,
         bool isSolid,
-        Action onClose)
+        Action onClose,
+        bool isReducedMotion = false)
     {
         var close = new Button { Content = "Close" };
         close.Click += (_, _) => onClose();
-        return new ScrollViewer
-        {
-            Content = new StackPanel
+        return WrapOpenSourceDraggableOverlay(
+            "FoliumSettingsTermsOverlay",
+            new StackPanel
             {
                 Spacing = 12,
                 Margin = new Thickness(24),
@@ -540,15 +879,14 @@ public static class FoliumOnboardingOverlayFactory
                 {
                     new TextBlock
                     {
-                        Text = "Terms & Cryptographic Self-Custody Privacy",
+                        Text = "Terms, User Agreement & Privacy",
                         FontSize = 20,
                         FontWeight = FontWeight.SemiBold,
                     },
                     new TextBlock { Text = FoliumOnboardingContent.FullAgreementText, TextWrapping = TextWrapping.Wrap },
                     close,
                 },
-            },
-        };
+            });
     }
 #endif
 }

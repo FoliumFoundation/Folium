@@ -1180,6 +1180,31 @@ public sealed class FoliumCoreAndVaultTests
         }
     }
 
+    [Fact]
+    public void Wave37_OnboardingContent_TermsHighlights_LegalUrl_And_NonContradictoryCopy_Are_Valid()
+    {
+        Assert.Equal("https://folium.innvt.in/terms", FoliumOnboardingContent.FullTermsUrl);
+        Assert.Equal(4, FoliumOnboardingContent.TermsHighlights.Count);
+        Assert.All(FoliumOnboardingContent.TermsHighlights, h =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(h.IconGlyph));
+            Assert.False(string.IsNullOrWhiteSpace(h.Title));
+            Assert.False(string.IsNullOrWhiteSpace(h.Summary));
+        });
+
+        Assert.Contains("https://folium.innvt.in/terms", FoliumOnboardingContent.FullAgreementText, StringComparison.Ordinal);
+        Assert.Contains("Innvt One", FoliumOnboardingContent.FullAgreementText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pre-Release Template", FoliumOnboardingContent.FullAgreementText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Private & Offline", FoliumOnboardingContent.WelcomeSubtitle + FoliumOnboardingContent.TermsSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("100% offline", FoliumOnboardingContent.WelcomeSubtitle + FoliumOnboardingContent.FullAgreementText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("never uses servers", FoliumOnboardingContent.FullAgreementText, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var highlight in FoliumOnboardingContent.CurrentRelease.Highlights)
+        {
+            Assert.DoesNotContain("100% offline", highlight.UserBenefit, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     private sealed class InMemoryCustodyTransferProvider(InnvtSecureStorageCustodyMode mode) : ICustodyTransferMasterKeyProvider
     {
         private byte[]? _key;

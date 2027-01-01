@@ -377,4 +377,36 @@ public sealed class ArchitectureGuardTests
         Assert.Contains("\"version\": \"10.0.405\"", globalJson, StringComparison.Ordinal);
         Assert.Contains("\"workloadVersion\": \"10.0.405.2\"", globalJson, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Wave37_DraggableOverlayChrome_DisclosureTheme_TermsHighlights_And_HonestCopy_Are_Enforced()
+    {
+        var appRoot = ResolveAppRoot();
+        var appAxaml = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "App.axaml"));
+        var appCs = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "App.axaml.cs"));
+        var overlayFactory = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Features", "Onboarding", "FoliumOnboardingOverlayFactory.cs"));
+        var onboardingContent = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Onboarding", "FoliumOnboardingContent.cs"));
+
+        // Wave 37 DisclosureAndNotice.axaml loaded in both XAML and ApplySharedTheme (desktop + mobile/headless)
+        Assert.Contains("avares://Innvt.Framework.Avalonia/Themes/DisclosureAndNotice.axaml", appAxaml, StringComparison.Ordinal);
+        Assert.Contains("avares://Innvt.Framework.Avalonia/Themes/DisclosureAndNotice.axaml", appCs, StringComparison.Ordinal);
+
+        // Wave 37 draggable chrome + Google-style Terms & Privacy sheet wiring across onboarding & Settings re-entry
+        Assert.Contains("PART_WindowDragStrip", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("BeginMoveDrag", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("TermsHighlights = FoliumOnboardingContent.TermsHighlights", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("FullTermsBody = FoliumOnboardingContent.FullAgreementText", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("FullTermsUrl = FoliumOnboardingContent.FullTermsUrl", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("PART_FullTermsSheet", overlayFactory, StringComparison.Ordinal);
+        Assert.DoesNotContain("WrapModalGlassSurface", overlayFactory, StringComparison.Ordinal);
+
+        // Wave 37 honest, non-contradictory copy & official folium.innvt.in legal link (zero template placeholders)
+        Assert.Contains("https://folium.innvt.in/terms", onboardingContent, StringComparison.Ordinal);
+        Assert.Contains("InnvtTermsHighlight", onboardingContent, StringComparison.Ordinal);
+        Assert.Contains("InnvtContractTermsHighlight", onboardingContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pre-Release Template", onboardingContent, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Private & Offline", onboardingContent, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("100% offline", onboardingContent, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("never uses servers", onboardingContent, StringComparison.OrdinalIgnoreCase);
+    }
 }

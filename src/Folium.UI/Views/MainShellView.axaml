@@ -41,7 +41,7 @@
                           SettingsCommand="{Binding OpenSettingsCommand}"
                           IsSettingsActive="{Binding IsSettingsActive, Mode=OneWay}"
                           WorkspaceName="Ananya Krishnan"
-                          WorkspaceStatus="did:key · Offline"
+                          WorkspaceStatus="did:key · Local-First"
                           WorkspaceInitials="AK"
                           WorkspaceCommand="{Binding OpenSettingsCommand}"
                           IsSolid="{Binding IsSolidGlass}"

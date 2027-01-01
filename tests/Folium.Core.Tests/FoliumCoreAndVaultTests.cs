@@ -941,4 +941,83 @@ public sealed class FoliumCoreAndVaultTests
                 Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public void Wave34_Calm_StartupRecovery_ArchiveAndResetForFreshStart_And_LegacyTerms_Guard_Work()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-wave34-core-{Guid.NewGuid():N}");
+        var stateDir = Path.Combine(tempRoot, "state");
+        Directory.CreateDirectory(stateDir);
+
+        try
+        {
+            // 1. Pre-Wave-33 "legacy-*" terms markers MUST NOT silently bypass Wave 33 Visual Onboarding
+            Assert.True(FoliumOnboardingCoordinator.RequiresInitialTermsAcceptance(null));
+            Assert.True(FoliumOnboardingCoordinator.RequiresInitialTermsAcceptance(""));
+            Assert.True(FoliumOnboardingCoordinator.RequiresInitialTermsAcceptance("legacy-2025"));
+            Assert.True(FoliumOnboardingCoordinator.RequiresInitialTermsAcceptance("LEGACY-v0"));
+            Assert.False(FoliumOnboardingCoordinator.RequiresInitialTermsAcceptance(FoliumOnboardingContent.CurrentTermsVersion));
+
+            var legacyStateJson = """
+            {
+              "schemaVersion": 1,
+              "onboardingCompleted": true,
+              "termsAcceptedVersion": "legacy-pre-wave33",
+              "lastSeenAppVersion": "0.1.0",
+              "backupProvider": 0,
+              "backupCadence": 0
+            }
+            """;
+            File.WriteAllText(Path.Combine(stateDir, "onboarding-state.v1.json"), legacyStateJson, Encoding.UTF8);
+            var legacyCoordinator = new FoliumOnboardingCoordinator(stateDir, localBackupFallbackRoot: tempRoot, currentAppVersion: "0.1.0");
+            Assert.Equal(FoliumStartupPhase.FirstRun, legacyCoordinator.EvaluateStartupPhase());
+
+            // 2. Completing onboarding transitions to Ready; ResetForFreshStart() clears persisted & in-memory state back to FirstRun
+            legacyCoordinator.CompleteOnboarding(InnvtBackupProvider.LocalOnly, null, InnvtBackupCadence.Daily);
+            Assert.Equal(FoliumStartupPhase.Ready, legacyCoordinator.EvaluateStartupPhase());
+
+            legacyCoordinator.ResetForFreshStart();
+            Assert.Equal(FoliumStartupPhase.FirstRun, legacyCoordinator.EvaluateStartupPhase());
+            var afterResetReloaded = new FoliumOnboardingCoordinator(stateDir, localBackupFallbackRoot: tempRoot, currentAppVersion: "0.1.0");
+            Assert.Equal(FoliumStartupPhase.FirstRun, afterResetReloaded.EvaluateStartupPhase());
+
+            // 3. Corrupt local storage / KDF / state files are detected calmly with zero jargon in visible copy
+            var dbPath = Path.Combine(tempRoot, FoliumStartupRecoveryCoordinator.DefaultVaultFileName);
+            var kdfPath = $"{dbPath}.kdf.json";
+            File.WriteAllText(kdfPath, "{not-valid-kdf-json", Encoding.UTF8);
+            File.WriteAllBytes(dbPath, [1, 2, 3, 4]); // truncated corrupt db
+
+            var issue = FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(tempRoot, stateDir, dbPath);
+            Assert.NotNull(issue);
+            Assert.Equal(FoliumStartupRecoveryKind.ProfileCorruptOrLocked, issue!.Kind);
+            Assert.Contains("kdf.json", issue.TechnicalDiagnostics, StringComparison.OrdinalIgnoreCase);
+
+            string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "argon2"];
+            foreach (var term in forbiddenJargon)
+            {
+                Assert.DoesNotContain(term, issue.ErrorTitle, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(term, issue.ErrorSummary, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // 4. ArchiveAndStartFresh moves corrupt files safely into recovery-archives/ + SHA-256 receipt & resets to FirstRun
+            var outcome = FoliumStartupRecoveryCoordinator.ArchiveAndStartFresh(tempRoot, afterResetReloaded);
+            Assert.True(outcome.Succeeded, outcome.TechnicalError);
+            Assert.NotNull(outcome.ArchiveDirectoryPath);
+            Assert.True(Directory.Exists(outcome.ArchiveDirectoryPath));
+            Assert.NotNull(outcome.ReceiptPath);
+            Assert.True(File.Exists(outcome.ReceiptPath));
+            Assert.True(outcome.ArchivedFileCount >= 2);
+            Assert.False(File.Exists(kdfPath));
+            Assert.False(File.Exists(dbPath));
+
+            // Workspace is now clean and routes directly to Wave 33 FirstRun Visual Onboarding!
+            Assert.Null(FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(tempRoot, stateDir, dbPath));
+            Assert.Equal(FoliumStartupPhase.FirstRun, afterResetReloaded.EvaluateStartupPhase());
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
 }

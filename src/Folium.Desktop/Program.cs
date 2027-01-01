@@ -10,6 +10,7 @@ using Folium.Core.Crypto;
 using Folium.Core.Services;
 using Folium.Infrastructure.AI;
 using Folium.Infrastructure.Memory;
+using Folium.Infrastructure.Onboarding;
 using Folium.Infrastructure.Storage;
 using Folium.UI;
 using Folium.UI.ViewModels;
@@ -272,7 +273,31 @@ public sealed class FoliumDesktopApp : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            _shellViewModel = FoliumShellViewModel.CreateWithStartupGate();
+            void RequestQuit()
+            {
+                if (!desktop.TryShutdown(0))
+                {
+                    desktop.Shutdown(0);
+                }
+            }
+
+            try
+            {
+                _shellViewModel = FoliumShellViewModel.CreateWithStartupGate(onQuitRequested: RequestQuit);
+            }
+            catch (Exception ex)
+            {
+                var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(baseDir))
+                    baseDir = Path.GetTempPath();
+                var workspaceRoot = Path.Combine(baseDir, "Folium");
+                var issue = FoliumStartupRecoveryCoordinator.CreateIssueFromException(ex, workspaceRoot);
+                _shellViewModel = FoliumShellViewModel.CreateForStartupRecovery(
+                    issue,
+                    workspaceRootDirectory: workspaceRoot,
+                    onQuitRequested: RequestQuit);
+            }
+
             var mainWindow = new MainWindow(_shellViewModel);
             desktop.MainWindow = mainWindow;
             BindPendingWindowAndDrain();

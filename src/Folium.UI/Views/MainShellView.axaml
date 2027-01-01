@@ -3,6 +3,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fw="using:Innvt.Framework.Avalonia.Controls"
+             xmlns:onboarding="using:Innvt.Framework.Avalonia.Controls.Onboarding"
              xmlns:views="using:Folium.UI.Views"
              x:Class="Folium.UI.Views.MainShellView">
   <!-- Sovereign Verified Teal & Cryptographic Platinum Glassmorphism spatial backdrop -->
@@ -11,9 +12,15 @@
     <Border Background="{DynamicResource FoliumOrbPlatinum}" IsHitTestVisible="False" />
     <Border Background="{DynamicResource FoliumOrbPeer}" IsHitTestVisible="False" />
 
-    <!-- Canonical InnvtSpatialShell — ZERO local shell forks! Hidden during FirstRun for zero-flash startup -->
-    <fw:InnvtSpatialShell x:Name="SpatialShell"
-                          IsVisible="{Binding IsWorkspaceVisible}"
+    <!-- Wave 34 Exclusive Single-Surface Startup Gate (StartupRecovery -> FirstTimeOnboarding -> WhatsNew -> Workspace) -->
+    <onboarding:InnvtStartupGateOverlayHost x:Name="StartupGateHost"
+                                            ActiveStage="{Binding ActiveStartupStage}"
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch">
+      <onboarding:InnvtStartupGateOverlayHost.WorkspaceContent>
+        <!-- Canonical InnvtSpatialShell — ZERO local shell forks! Hidden whenever a non-workspace startup stage is active -->
+        <fw:InnvtSpatialShell x:Name="SpatialShell"
+                              IsVisible="{Binding IsWorkspaceVisible}"
                           Margin="10"
                           AppName="Folium"
                           AppIconId="shield"
@@ -158,10 +165,12 @@
         </Grid>
       </fw:InnvtSpatialShell.MainContent>
     </fw:InnvtSpatialShell>
+      </onboarding:InnvtStartupGateOverlayHost.WorkspaceContent>
+    </onboarding:InnvtStartupGateOverlayHost>
 
-    <!-- Wave 33 Zero-Flash Onboarding Flow Host, What's New Dialog, Backup Choice & Terms Overlay -->
-    <ContentControl x:Name="OnboardingOverlayHost"
-                    IsVisible="{Binding IsAnyOnboardingOverlayVisible}"
+    <!-- Settings Re-Entry Modal Sheets (Backup Destination & Terms Review while in Workspace stage) -->
+    <ContentControl x:Name="SettingsOverlayHost"
+                    IsVisible="{Binding IsSettingsModalOverlayVisible}"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch" />
   </Grid>

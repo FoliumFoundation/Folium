@@ -11,10 +11,12 @@ using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Folium.Infrastructure.Onboarding;
 using Folium.UI.Controls;
 using Folium.UI.Features.Onboarding;
 using Folium.UI.ViewModels;
 using Innvt.Framework.Avalonia.Controls;
+using Innvt.Framework.Avalonia.Controls.Onboarding;
 
 namespace Folium.UI.Views;
 
@@ -23,6 +25,7 @@ public partial class MainShellView : UserControl
     private bool _brandMarkMounted;
     private FoliumShellViewModel? _boundViewModel;
     private FoliumOnboardingOverlayMode _renderedOverlayMode = FoliumOnboardingOverlayMode.None;
+    private FoliumStartupRecoveryIssue? _renderedRecoveryIssue;
     private bool _renderedOverlaySolid;
 
     public MainShellView()
@@ -70,7 +73,9 @@ public partial class MainShellView : UserControl
 
     public InnvtSpatialShell Shell => SpatialShell;
 
-    public ContentControl OverlayHost => OnboardingOverlayHost;
+    public InnvtStartupGateOverlayHost StartupGate => StartupGateHost;
+
+    public ContentControl SettingsOverlay => SettingsOverlayHost;
 
     private void BindViewModelEvents()
     {
@@ -84,78 +89,150 @@ public partial class MainShellView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(FoliumShellViewModel.ActiveOverlayMode) or nameof(FoliumShellViewModel.IsSolidGlass))
+        if (e.PropertyName is nameof(FoliumShellViewModel.ActiveOverlayMode)
+            or nameof(FoliumShellViewModel.IsSolidGlass)
+            or nameof(FoliumShellViewModel.ActiveRecoveryIssue)
+            or nameof(FoliumShellViewModel.RecoveryStatusMessage)
+            or nameof(FoliumShellViewModel.IsRecoveryBusy))
+        {
             SyncOnboardingOverlay();
+        }
     }
 
     private void SyncOnboardingOverlay()
     {
         if (DataContext is not FoliumShellViewModel vm)
         {
-            OnboardingOverlayHost.Content = null;
-            _renderedOverlayMode = FoliumOnboardingOverlayMode.None;
+            ClearOverlayLayers();
             return;
         }
 
         var mode = vm.ActiveOverlayMode;
         if (mode == FoliumOnboardingOverlayMode.None)
         {
-            OnboardingOverlayHost.Content = null;
-            _renderedOverlayMode = FoliumOnboardingOverlayMode.None;
+            ClearOverlayLayers();
             return;
         }
 
-        if (_renderedOverlayMode == mode && _renderedOverlaySolid == vm.IsSolidGlass && OnboardingOverlayHost.Content is not null)
+        if (mode == FoliumOnboardingOverlayMode.StartupRecovery
+            && _renderedOverlayMode == mode
+            && _renderedOverlaySolid == vm.IsSolidGlass
+            && vm.ActiveRecoveryIssue is { } activeIssue
+            && StartupGateHost.StartupRecoveryContent is InnvtStartupRecoveryHost existingRecovery)
+        {
+            _renderedRecoveryIssue = activeIssue;
+            existingRecovery.Reason = FoliumStartupRecoveryCoordinator.ToFrameworkReason(activeIssue.Kind);
+            existingRecovery.ErrorTitle = activeIssue.ErrorTitle;
+            existingRecovery.ErrorSummary = activeIssue.ErrorSummary;
+            existingRecovery.DetailDiagnostics = activeIssue.TechnicalDiagnostics;
+            existingRecovery.ArchiveDestinationPreview = activeIssue.ArchiveDestinationPreview;
+            existingRecovery.IsBusy = vm.IsRecoveryBusy;
+            existingRecovery.StatusMessage = vm.RecoveryStatusMessage;
             return;
+        }
+
+        if (_renderedOverlayMode == mode
+            && _renderedOverlaySolid == vm.IsSolidGlass
+            && mode != FoliumOnboardingOverlayMode.StartupRecovery
+            && HasMountedContentFor(mode))
+        {
+            return;
+        }
 
         _renderedOverlayMode = mode;
         _renderedOverlaySolid = vm.IsSolidGlass;
+        _renderedRecoveryIssue = mode == FoliumOnboardingOverlayMode.StartupRecovery ? vm.ActiveRecoveryIssue : null;
 
-        OnboardingOverlayHost.Content = mode switch
+        StartupGateHost.StartupRecoveryContent = null;
+        StartupGateHost.OnboardingContent = null;
+        StartupGateHost.WhatsNewContent = null;
+        SettingsOverlayHost.Content = null;
+
+        switch (mode)
         {
-            FoliumOnboardingOverlayMode.FirstRunOnboarding =>
+            case FoliumOnboardingOverlayMode.StartupRecovery when vm.ActiveRecoveryIssue is not null:
+                StartupGateHost.StartupRecoveryContent = FoliumOnboardingOverlayFactory.BuildStartupRecoveryHost(
+                    vm.ActiveRecoveryIssue,
+                    vm.IsSolidGlass,
+                    vm.IsRecoveryBusy,
+                    vm.RecoveryStatusMessage,
+                    vm.RetryStartupRecoveryCommand,
+                    vm.ArchiveAndStartFreshFromRecoveryCommand,
+                    vm.RequestQuitFromRecoveryCommand);
+                break;
+
+            case FoliumOnboardingOverlayMode.FirstRunOnboarding:
+                StartupGateHost.OnboardingContent =
 #if !INNVT_FRAMEWORK_OPENSOURCE
-                FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
-                    vm.OnboardingCoordinator,
-                    vm.IsSolidGlass,
-                    vm.IsEnterpriseMode,
-                    isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
-                    args => vm.CompleteFirstRunOnboarding(args)),
+                    FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
+                        vm.OnboardingCoordinator,
+                        vm.IsSolidGlass,
+                        vm.IsEnterpriseMode,
+                        isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
+                        args => vm.CompleteFirstRunOnboarding(args));
 #else
-                FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
-                    vm.OnboardingCoordinator,
-                    vm.IsSolidGlass,
-                    vm.IsEnterpriseMode,
-                    isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
-                    (provider, customPath, cadence) => vm.CompleteFirstRunOnboarding(provider, customPath, cadence)),
+                    FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
+                        vm.OnboardingCoordinator,
+                        vm.IsSolidGlass,
+                        vm.IsEnterpriseMode,
+                        isEnterprise => vm.SelectSection(isEnterprise ? "enterprise" : "portfolio"),
+                        (provider, customPath, cadence) => vm.CompleteFirstRunOnboarding(provider, customPath, cadence));
 #endif
-            FoliumOnboardingOverlayMode.WhatsNew =>
-                FoliumOnboardingOverlayFactory.BuildWhatsNewDialog(
+                break;
+
+            case FoliumOnboardingOverlayMode.WhatsNew:
+                StartupGateHost.WhatsNewContent = FoliumOnboardingOverlayFactory.BuildWhatsNewDialog(
                     vm.IsSolidGlass,
-                    () => vm.DismissWhatsNewOverlay()),
-            FoliumOnboardingOverlayMode.SettingsBackup =>
-                FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(
+                    () => vm.DismissWhatsNewOverlay());
+                break;
+
+            case FoliumOnboardingOverlayMode.SettingsBackup:
+                SettingsOverlayHost.Content = FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(
                     vm.OnboardingCoordinator,
                     vm.IsSolidGlass,
                     () => vm.CompleteSettingsBackupUpdate(),
-                    () => vm.CloseSettingsOverlay()),
-            FoliumOnboardingOverlayMode.SettingsTerms =>
-                FoliumOnboardingOverlayFactory.BuildTermsReviewSheet(
+                    () => vm.CloseSettingsOverlay());
+                break;
+
+            case FoliumOnboardingOverlayMode.SettingsTerms:
+                SettingsOverlayHost.Content = FoliumOnboardingOverlayFactory.BuildTermsReviewSheet(
                     vm.OnboardingCoordinator,
                     vm.IsSolidGlass,
-                    () => vm.CloseSettingsOverlay()),
-            _ => null,
-        };
+                    () => vm.CloseSettingsOverlay());
+                break;
+        }
     }
+
+    private void ClearOverlayLayers()
+    {
+        StartupGateHost.StartupRecoveryContent = null;
+        StartupGateHost.OnboardingContent = null;
+        StartupGateHost.WhatsNewContent = null;
+        SettingsOverlayHost.Content = null;
+        _renderedOverlayMode = FoliumOnboardingOverlayMode.None;
+        _renderedRecoveryIssue = null;
+    }
+
+    private bool HasMountedContentFor(FoliumOnboardingOverlayMode mode) => mode switch
+    {
+        FoliumOnboardingOverlayMode.StartupRecovery => StartupGateHost.StartupRecoveryContent is not null,
+        FoliumOnboardingOverlayMode.FirstRunOnboarding => StartupGateHost.OnboardingContent is not null,
+        FoliumOnboardingOverlayMode.WhatsNew => StartupGateHost.WhatsNewContent is not null,
+        FoliumOnboardingOverlayMode.SettingsBackup or FoliumOnboardingOverlayMode.SettingsTerms => SettingsOverlayHost.Content is not null,
+        _ => false,
+    };
 
     private void OnShellKeyDown(object? sender, KeyEventArgs e)
     {
         if (DataContext is not FoliumShellViewModel vm)
             return;
 
-        // FirstRun onboarding is persistent and NEVER dismissed by Escape or accidental workspace shortcuts
-        if (vm.ActiveOverlayMode == FoliumOnboardingOverlayMode.FirstRunOnboarding)
+        // StartupRecovery and FirstRun onboarding are persistent and NEVER dismissed by Escape or workspace shortcuts
+        if (vm.ActiveOverlayMode is FoliumOnboardingOverlayMode.StartupRecovery
+            or FoliumOnboardingOverlayMode.FirstRunOnboarding)
+        {
             return;
+        }
 
         if (e.Key == Key.Escape)
         {

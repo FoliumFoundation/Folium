@@ -19,13 +19,14 @@ using Folium.Infrastructure.Storage;
 using Innvt.Framework.Avalonia.Controls;
 #if !INNVT_FRAMEWORK_OPENSOURCE
 using Innvt.Framework.Abstractions.Onboarding;
+using Innvt.Framework.Avalonia.Controls.Onboarding;
 #else
 using Innvt.Framework.Contracts.Onboarding;
 #endif
 
 namespace Folium.UI.ViewModels;
 
-/// <summary>Active modal/full-surface Wave 33 overlay mounted over the Folium shell.</summary>
+/// <summary>Active modal/full-surface Wave 33/34 stage or Settings sheet mounted over the Folium shell.</summary>
 public enum FoliumOnboardingOverlayMode
 {
     None = 0,
@@ -33,6 +34,7 @@ public enum FoliumOnboardingOverlayMode
     WhatsNew = 2,
     SettingsBackup = 3,
     SettingsTerms = 4,
+    StartupRecovery = 5,
 }
 
 public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
@@ -42,6 +44,9 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
     private readonly FoliumMemKernelService _memKernel;
     private readonly FoliumSampleWorkspaceFixture _fixture;
     private readonly FoliumOnboardingCoordinator _onboardingCoordinator;
+    private readonly string _workspaceRootDirectory;
+    private readonly string? _vaultDatabasePath;
+    private readonly Action? _onQuitRequested;
     private readonly string? _ephemeralPreviewStateDir;
     private readonly CancellationTokenSource _lifecycleCts = new();
 
@@ -67,6 +72,9 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private bool _isSearchPaletteOpen;
     [ObservableProperty] private bool _isSettingsActive;
     [ObservableProperty] private FoliumOnboardingOverlayMode _activeOverlayMode = FoliumOnboardingOverlayMode.None;
+    [ObservableProperty] private FoliumStartupRecoveryIssue? _activeRecoveryIssue;
+    [ObservableProperty] private string? _recoveryStatusMessage;
+    [ObservableProperty] private bool _isRecoveryBusy;
     [ObservableProperty] private string _backupActionStatus =
         "CNSA 2.0 INNVTKE1 (ML-KEM-1024 + HKDF-SHA-512 + AES-256-GCM) + ML-DSA-87 ready · Click 'Run Encrypted Backup Now'.";
 
@@ -119,18 +127,30 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
 
     public FoliumShellViewModel(
         FoliumOnboardingCoordinator? onboardingCoordinator,
-        bool evaluateStartupGate = true)
+        bool evaluateStartupGate = true,
+        string? workspaceRootDirectory = null,
+        string? vaultDatabasePath = null,
+        FoliumStartupRecoveryIssue? initialRecoveryIssue = null,
+        Action? onQuitRequested = null)
     {
         if (onboardingCoordinator is null)
         {
             var previewDir = Path.Combine(Path.GetTempPath(), $"folium-preview-state-{Guid.NewGuid():N}");
             _ephemeralPreviewStateDir = previewDir;
-            _onboardingCoordinator = new FoliumOnboardingCoordinator(previewDir);
+            _onboardingCoordinator = new FoliumOnboardingCoordinator(
+                Path.Combine(previewDir, "state"),
+                localBackupFallbackRoot: previewDir);
         }
         else
         {
             _onboardingCoordinator = onboardingCoordinator;
         }
+
+        _workspaceRootDirectory = string.IsNullOrWhiteSpace(workspaceRootDirectory)
+            ? _onboardingCoordinator.WorkspaceRootDirectory
+            : Path.GetFullPath(workspaceRootDirectory);
+        _vaultDatabasePath = vaultDatabasePath;
+        _onQuitRequested = onQuitRequested;
 
         _fixture = FoliumSampleWorkspaceFixture.CreateDeterministic(_engine);
         _memKernel = FoliumMemKernelService.CreateDefault();
@@ -252,37 +272,134 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
         _activePresentation = BuildCurrentPresentation();
         InitializeNavigation();
 
-        // Zero-Flash 3-State Startup Gate: evaluated synchronously BEFORE first view mount!
-        if (evaluateStartupGate)
+        // Zero-Flash Wave 34 Startup Gate: StartupRecovery -> FirstRun -> UpdateWhatsNew -> Workspace
+        if (initialRecoveryIssue is not null)
         {
-            var phase = _onboardingCoordinator.EvaluateStartupPhase(hasReleaseHighlights: true);
-            _activeOverlayMode = phase switch
-            {
-                FoliumStartupPhase.FirstRun => FoliumOnboardingOverlayMode.FirstRunOnboarding,
-                FoliumStartupPhase.UpdateWhatsNew => FoliumOnboardingOverlayMode.WhatsNew,
-                _ => FoliumOnboardingOverlayMode.None,
-            };
+            _activeRecoveryIssue = initialRecoveryIssue;
+            _activeOverlayMode = FoliumOnboardingOverlayMode.StartupRecovery;
+        }
+        else if (evaluateStartupGate)
+        {
+            EvaluateStartupHealthAndRoute();
         }
     }
 
+    public event EventHandler? QuitRequested;
+
     /// <summary>
-    /// Creates a production or test <see cref="FoliumShellViewModel"/> that evaluates the persisted
-    /// Zero-Flash 3-State Startup Gate (<c>FirstRun -> UpdateWhatsNew -> Ready</c>) before UI mount.
+    /// Creates a production or test <see cref="FoliumShellViewModel"/> that evaluates local profile
+    /// health and the persisted Zero-Flash Wave 34 Startup Gate (<c>StartupRecovery -> FirstRun ->
+    /// UpdateWhatsNew -> Workspace</c>) synchronously before UI mount.
     /// </summary>
     public static FoliumShellViewModel CreateWithStartupGate(
         string? stateDirectory = null,
-        string currentAppVersion = FoliumOnboardingContent.CurrentAppVersion)
+        string currentAppVersion = FoliumOnboardingContent.CurrentAppVersion,
+        string? workspaceRootDirectory = null,
+        string? vaultDatabasePath = null,
+        Action? onQuitRequested = null)
     {
-        var coordinator = string.IsNullOrWhiteSpace(stateDirectory)
-            ? FoliumOnboardingCoordinator.CreateDefault(currentAppVersion)
-            : new FoliumOnboardingCoordinator(stateDirectory, currentAppVersion: currentAppVersion);
-        return new FoliumShellViewModel(coordinator, evaluateStartupGate: true);
+        var effectiveStateDir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? Path.Combine(
+                string.IsNullOrWhiteSpace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+                    ? Path.GetTempPath()
+                    : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Folium",
+                "state")
+            : Path.GetFullPath(stateDirectory);
+        var effectiveWorkspaceRoot = string.IsNullOrWhiteSpace(workspaceRootDirectory)
+            ? Directory.GetParent(Path.TrimEndingDirectorySeparator(effectiveStateDir))?.FullName ?? effectiveStateDir
+            : Path.GetFullPath(workspaceRootDirectory);
+
+        var healthIssue = FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(
+            effectiveWorkspaceRoot,
+            effectiveStateDir,
+            vaultDatabasePath);
+
+        if (healthIssue is not null)
+        {
+            return CreateForStartupRecovery(
+                healthIssue,
+                workspaceRootDirectory: effectiveWorkspaceRoot,
+                stateDirectory: effectiveStateDir,
+                currentAppVersion: currentAppVersion,
+                vaultDatabasePath: vaultDatabasePath,
+                onQuitRequested: onQuitRequested);
+        }
+
+        var coordinator = new FoliumOnboardingCoordinator(
+            effectiveStateDir,
+            localBackupFallbackRoot: effectiveWorkspaceRoot,
+            currentAppVersion: currentAppVersion);
+        return new FoliumShellViewModel(
+            coordinator,
+            evaluateStartupGate: true,
+            workspaceRootDirectory: effectiveWorkspaceRoot,
+            vaultDatabasePath: vaultDatabasePath,
+            onQuitRequested: onQuitRequested);
+    }
+
+    /// <summary>
+    /// Creates a calm single-surface <see cref="FoliumShellViewModel"/> anchored in
+    /// <see cref="FoliumOnboardingOverlayMode.StartupRecovery"/> without failing on unreadable local state.
+    /// </summary>
+    public static FoliumShellViewModel CreateForStartupRecovery(
+        FoliumStartupRecoveryIssue issue,
+        string? workspaceRootDirectory = null,
+        string? stateDirectory = null,
+        string currentAppVersion = FoliumOnboardingContent.CurrentAppVersion,
+        string? vaultDatabasePath = null,
+        Action? onQuitRequested = null)
+    {
+        ArgumentNullException.ThrowIfNull(issue);
+
+        var fallbackRoot = string.IsNullOrWhiteSpace(workspaceRootDirectory)
+            ? Path.Combine(
+                string.IsNullOrWhiteSpace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+                    ? Path.GetTempPath()
+                    : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Folium")
+            : Path.GetFullPath(workspaceRootDirectory);
+        var effectiveStateDir = string.IsNullOrWhiteSpace(stateDirectory)
+            ? Path.Combine(fallbackRoot, "state")
+            : Path.GetFullPath(stateDirectory);
+
+        var coordinator = new FoliumOnboardingCoordinator(
+            effectiveStateDir,
+            localBackupFallbackRoot: fallbackRoot,
+            currentAppVersion: currentAppVersion);
+
+        return new FoliumShellViewModel(
+            coordinator,
+            evaluateStartupGate: false,
+            workspaceRootDirectory: fallbackRoot,
+            vaultDatabasePath: vaultDatabasePath,
+            initialRecoveryIssue: issue,
+            onQuitRequested: onQuitRequested);
     }
 
     public FoliumOnboardingCoordinator OnboardingCoordinator => _onboardingCoordinator;
 
-    public bool IsWorkspaceVisible => ActiveOverlayMode != FoliumOnboardingOverlayMode.FirstRunOnboarding;
+    public string WorkspaceRootDirectory => _workspaceRootDirectory;
+
+#if !INNVT_FRAMEWORK_OPENSOURCE
+    public InnvtStartupStage ActiveStartupStage => ActiveOverlayMode switch
+    {
+        FoliumOnboardingOverlayMode.StartupRecovery => InnvtStartupStage.StartupRecovery,
+        FoliumOnboardingOverlayMode.FirstRunOnboarding => InnvtStartupStage.FirstTimeOnboarding,
+        FoliumOnboardingOverlayMode.WhatsNew => InnvtStartupStage.WhatsNew,
+        _ => InnvtStartupStage.Workspace,
+    };
+#endif
+
+    public bool IsWorkspaceVisible =>
+        ActiveOverlayMode is FoliumOnboardingOverlayMode.None
+            or FoliumOnboardingOverlayMode.SettingsBackup
+            or FoliumOnboardingOverlayMode.SettingsTerms;
+    public bool IsSettingsModalOverlayVisible =>
+        ActiveOverlayMode is FoliumOnboardingOverlayMode.SettingsBackup
+            or FoliumOnboardingOverlayMode.SettingsTerms;
     public bool IsAnyOnboardingOverlayVisible => ActiveOverlayMode != FoliumOnboardingOverlayMode.None;
+    public bool IsStartupRecoveryVisible => ActiveOverlayMode == FoliumOnboardingOverlayMode.StartupRecovery;
     public bool IsFirstRunOnboardingVisible => ActiveOverlayMode == FoliumOnboardingOverlayMode.FirstRunOnboarding;
     public bool IsWhatsNewOverlayVisible => ActiveOverlayMode == FoliumOnboardingOverlayMode.WhatsNew;
 
@@ -381,10 +498,111 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnActiveOverlayModeChanged(FoliumOnboardingOverlayMode value)
     {
+#if !INNVT_FRAMEWORK_OPENSOURCE
+        OnPropertyChanged(nameof(ActiveStartupStage));
+#endif
         OnPropertyChanged(nameof(IsWorkspaceVisible));
+        OnPropertyChanged(nameof(IsSettingsModalOverlayVisible));
         OnPropertyChanged(nameof(IsAnyOnboardingOverlayVisible));
+        OnPropertyChanged(nameof(IsStartupRecoveryVisible));
         OnPropertyChanged(nameof(IsFirstRunOnboardingVisible));
         OnPropertyChanged(nameof(IsWhatsNewOverlayVisible));
+    }
+
+    private void EvaluateStartupHealthAndRoute()
+    {
+        var issue = FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(
+            _workspaceRootDirectory,
+            _onboardingCoordinator.StateDirectory,
+            _vaultDatabasePath);
+        if (issue is not null)
+        {
+            ActiveRecoveryIssue = issue;
+            ActiveOverlayMode = FoliumOnboardingOverlayMode.StartupRecovery;
+            return;
+        }
+
+        ActiveRecoveryIssue = null;
+        RecoveryStatusMessage = null;
+        var phase = _onboardingCoordinator.EvaluateStartupPhase(hasReleaseHighlights: true);
+        ActiveOverlayMode = phase switch
+        {
+            FoliumStartupPhase.FirstRun => FoliumOnboardingOverlayMode.FirstRunOnboarding,
+            FoliumStartupPhase.UpdateWhatsNew => FoliumOnboardingOverlayMode.WhatsNew,
+            _ => FoliumOnboardingOverlayMode.None,
+        };
+    }
+
+    [RelayCommand]
+    private void RetryStartupRecovery()
+    {
+        if (IsRecoveryBusy)
+            return;
+
+        var issue = FoliumStartupRecoveryCoordinator.EvaluateWorkspaceHealth(
+            _workspaceRootDirectory,
+            _onboardingCoordinator.StateDirectory,
+            _vaultDatabasePath);
+
+        if (issue is null)
+        {
+            ActiveRecoveryIssue = null;
+            RecoveryStatusMessage = null;
+            var phase = _onboardingCoordinator.EvaluateStartupPhase(hasReleaseHighlights: true);
+            ActiveOverlayMode = phase switch
+            {
+                FoliumStartupPhase.FirstRun => FoliumOnboardingOverlayMode.FirstRunOnboarding,
+                FoliumStartupPhase.UpdateWhatsNew => FoliumOnboardingOverlayMode.WhatsNew,
+                _ => FoliumOnboardingOverlayMode.None,
+            };
+            RefreshOnboardingSummaries();
+            return;
+        }
+
+        ActiveRecoveryIssue = issue;
+        RecoveryStatusMessage = "Your saved profile still couldn't be opened. Try again, safely archive it to start fresh, or quit.";
+    }
+
+    [RelayCommand]
+    private void ArchiveAndStartFreshFromRecovery()
+    {
+        if (IsRecoveryBusy)
+            return;
+
+        IsRecoveryBusy = true;
+        try
+        {
+            var outcome = FoliumStartupRecoveryCoordinator.ArchiveAndStartFresh(
+                _workspaceRootDirectory,
+                _onboardingCoordinator);
+
+            if (!outcome.Succeeded)
+            {
+                RecoveryStatusMessage = outcome.StatusMessage;
+                return;
+            }
+
+            ActiveRecoveryIssue = null;
+            RecoveryStatusMessage = null;
+            RefreshOnboardingSummaries();
+
+            // ResetForFreshStart() clears persisted onboarding so Wave 33 FirstRun always runs next
+            var nextPhase = _onboardingCoordinator.EvaluateStartupPhase(hasReleaseHighlights: true);
+            ActiveOverlayMode = nextPhase == FoliumStartupPhase.FirstRun
+                ? FoliumOnboardingOverlayMode.FirstRunOnboarding
+                : FoliumOnboardingOverlayMode.None;
+        }
+        finally
+        {
+            IsRecoveryBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void RequestQuitFromRecovery()
+    {
+        QuitRequested?.Invoke(this, EventArgs.Empty);
+        _onQuitRequested?.Invoke();
     }
 
     public void RefreshOnboardingSummaries()
@@ -432,8 +650,11 @@ public partial class FoliumShellViewModel : ObservableObject, IAsyncDisposable
 
     public void CloseSettingsOverlay()
     {
-        if (ActiveOverlayMode != FoliumOnboardingOverlayMode.FirstRunOnboarding)
+        if (ActiveOverlayMode is not FoliumOnboardingOverlayMode.FirstRunOnboarding
+            and not FoliumOnboardingOverlayMode.StartupRecovery)
+        {
             ActiveOverlayMode = FoliumOnboardingOverlayMode.None;
+        }
     }
 
     [RelayCommand]

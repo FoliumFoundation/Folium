@@ -112,6 +112,16 @@ public sealed class FoliumOnboardingCoordinator
         InnvtBackupCadence cadence) =>
         _gate.UpdateBackupPreference(provider, customFolderPath, cadence);
 
+    /// <summary>
+    /// Clears persisted and in-memory onboarding state after an archive/fresh-start recovery reset
+    /// so startup routing evaluates cleanly as <see cref="FoliumStartupPhase.FirstRun"/>.
+    /// </summary>
+    public InnvtOnboardingState ResetForFreshStart() =>
+        _gate.ResetForFreshStart();
+
+    public static bool RequiresInitialTermsAcceptance(string? termsAcceptedVersion) =>
+        InnvtOnboardingState.RequiresInitialTermsAcceptance(termsAcceptedVersion);
+
     public string ResolveActiveBackupDirectory()
     {
         var state = CurrentState;
@@ -286,6 +296,19 @@ public sealed class FoliumOnboardingCoordinator
         return next;
     }
 
+    /// <summary>
+    /// Clears persisted onboarding state after an archive/fresh-start recovery reset
+    /// so startup routing evaluates cleanly as <see cref="FoliumStartupPhase.FirstRun"/>.
+    /// </summary>
+    public InnvtContractOnboardingState ResetForFreshStart()
+    {
+        _gate.ResetForFreshStart();
+        return CurrentState;
+    }
+
+    public static bool RequiresInitialTermsAcceptance(string? termsAcceptedVersion) =>
+        InnvtContractOnboardingGate.RequiresInitialTermsAcceptance(termsAcceptedVersion);
+
     public string ResolveActiveBackupDirectory()
     {
         var state = CurrentState;
@@ -354,6 +377,8 @@ public sealed class FoliumOnboardingCoordinator
 #endif
 
     public string StateDirectory => _stateDirectory;
+
+    public string WorkspaceRootDirectory => _localBackupFallbackRoot;
 
     public string CurrentAppVersion => _currentAppVersion;
 

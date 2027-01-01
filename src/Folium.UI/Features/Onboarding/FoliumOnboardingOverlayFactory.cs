@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Folium / Innvt contributors.
 
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -45,6 +46,53 @@ public static class FoliumOnboardingOverlayFactory
     }
 
 #if !INNVT_FRAMEWORK_OPENSOURCE
+    public static InnvtStartupRecoveryHost BuildStartupRecoveryHost(
+        FoliumStartupRecoveryIssue issue,
+        bool isSolid,
+        bool isBusy,
+        string? statusMessage,
+        ICommand retryCommand,
+        ICommand archiveAndStartFreshCommand,
+        ICommand quitCommand,
+        ICommand? migrateLegacyCommand = null)
+    {
+        ArgumentNullException.ThrowIfNull(issue);
+        ArgumentNullException.ThrowIfNull(retryCommand);
+        ArgumentNullException.ThrowIfNull(archiveAndStartFreshCommand);
+        ArgumentNullException.ThrowIfNull(quitCommand);
+
+        return new InnvtStartupRecoveryHost
+        {
+            Name = "FoliumStartupRecoveryHost",
+            AppDisplayName = FoliumOnboardingContent.AppDisplayName,
+            LogoContent = new FoliumLogoSlot
+            {
+                Name = "PART_FoliumRecoveryLogo",
+                SlotSize = 40d,
+                ShowBadgeContainer = true,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+            Reason = FoliumStartupRecoveryCoordinator.ToFrameworkReason(issue.Kind),
+            ErrorTitle = issue.ErrorTitle,
+            ErrorSummary = issue.ErrorSummary,
+            DetailDiagnostics = issue.TechnicalDiagnostics,
+            ArchiveDestinationPreview = issue.ArchiveDestinationPreview,
+            CanRetry = issue.CanRetry,
+            CanMigrateLegacyKey = issue.CanMigrateLegacyKey && migrateLegacyCommand is not null,
+            CanArchiveAndStartFresh = issue.CanArchiveAndStartFresh,
+            IsSolid = isSolid,
+            IsBusy = isBusy,
+            BusyMessage = "Archiving your previous profile…",
+            StatusMessage = statusMessage,
+            IsTechnicalDetailsExpanded = false,
+            RetryCommand = retryCommand,
+            MigrateLegacyCommand = migrateLegacyCommand,
+            ArchiveAndStartFreshCommand = archiveAndStartFreshCommand,
+            QuitCommand = quitCommand,
+        };
+    }
+
     public static Control BuildOnboardingFlowHost(
         FoliumOnboardingCoordinator coordinator,
         bool isSolid,
@@ -318,6 +366,65 @@ public static class FoliumOnboardingOverlayFactory
         return new Grid { Children = { scrim, scroller } };
     }
 #else
+    public static Control BuildStartupRecoveryHost(
+        FoliumStartupRecoveryIssue issue,
+        bool isSolid,
+        bool isBusy,
+        string? statusMessage,
+        ICommand retryCommand,
+        ICommand archiveAndStartFreshCommand,
+        ICommand quitCommand,
+        ICommand? migrateLegacyCommand = null)
+    {
+        ArgumentNullException.ThrowIfNull(issue);
+        ArgumentNullException.ThrowIfNull(retryCommand);
+        ArgumentNullException.ThrowIfNull(archiveAndStartFreshCommand);
+        ArgumentNullException.ThrowIfNull(quitCommand);
+
+        var retryBtn = new Button { Name = "PART_RetryButton", Content = "Try Again", Command = retryCommand, IsEnabled = !isBusy };
+        var archiveBtn = new Button { Name = "PART_ArchiveButton", Content = "Archive & Start Fresh", Command = archiveAndStartFreshCommand, IsEnabled = !isBusy };
+        var quitBtn = new Button { Name = "PART_QuitButton", Content = "Quit", Command = quitCommand, IsEnabled = true };
+
+        var techDetails = new Expander
+        {
+            Name = "PART_TechnicalDetailsExpander",
+            Header = "Technical details",
+            IsExpanded = false,
+            Content = new TextBlock { Text = issue.TechnicalDiagnostics, TextWrapping = TextWrapping.Wrap, FontSize = 11 },
+        };
+
+        var stack = new StackPanel
+        {
+            Spacing = 12,
+            Margin = new Thickness(24),
+            MaxWidth = 580,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new FoliumLogoSlot { Name = "PART_FoliumRecoveryLogo", SlotSize = 40d, ShowBadgeContainer = true, HorizontalAlignment = HorizontalAlignment.Left },
+                new TextBlock { Text = FoliumOnboardingContent.AppDisplayName, FontSize = 13, FontWeight = FontWeight.SemiBold, Opacity = 0.72 },
+                new TextBlock { Text = issue.ErrorTitle, FontSize = 20, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = issue.ErrorSummary, TextWrapping = TextWrapping.Wrap },
+                techDetails,
+                new WrapPanel { Orientation = Orientation.Horizontal, Children = { retryBtn, archiveBtn, quitBtn } },
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(statusMessage))
+        {
+            stack.Children.Insert(4, new TextBlock { Text = statusMessage, TextWrapping = TextWrapping.Wrap });
+        }
+
+        return new ScrollViewer
+        {
+            Name = "FoliumStartupRecoveryHost",
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            Content = stack,
+        };
+    }
+
     public static Control BuildOnboardingFlowHost(
         FoliumOnboardingCoordinator coordinator,
         bool isSolid,

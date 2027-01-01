@@ -6,12 +6,15 @@ using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Folium.Core.Domain;
 using Folium.Desktop;
+using Folium.Infrastructure.Onboarding;
 using Folium.UI;
+using Folium.UI.Controls;
 using Folium.UI.ViewModels;
 using Folium.UI.Views;
 using Innvt.Framework.Abstractions.Lifecycle;
 using Innvt.Framework.Abstractions.Onboarding;
 using Innvt.Framework.Avalonia.Controls;
+using Innvt.Framework.Avalonia.Controls.Onboarding;
 using Innvt.Framework.Avalonia.Presentation;
 using Innvt.Framework.Core.Lifecycle;
 using SkiaSharp;
@@ -289,7 +292,8 @@ public sealed class FoliumSpatialShellTests
                     Assert.False(vm1.IsWorkspaceVisible);
 
                     var view = new MainShellView { DataContext = vm1 };
-                    Assert.NotNull(view.OverlayHost.Content);
+                    Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, view.StartupGate.ActiveStage);
+                    Assert.NotNull(view.StartupGate.OnboardingContent);
                     Assert.False(view.Shell.IsVisible);
 
                     // Render Desktop Dark Step 1 (Visual Welcome + Collapsed Terms)
@@ -301,8 +305,8 @@ public sealed class FoliumSpatialShellTests
                     }
 
                     // Advance host to Step 2 (WhatsApp-Style Backup Choice) and render Desktop & Mobile Retina 2x
-                    var flowHost = (view.OverlayHost.Content as Avalonia.Visual)?.GetVisualDescendants().OfType<InnvtOnboardingFlowHost>().FirstOrDefault()
-                        ?? (view.OverlayHost.Content as Avalonia.Controls.Grid)?.Children.OfType<InnvtOnboardingFlowHost>().FirstOrDefault();
+                    var flowHost = (view.StartupGate.OnboardingContent as Avalonia.Visual)?.GetVisualDescendants().OfType<InnvtOnboardingFlowHost>().FirstOrDefault()
+                        ?? (view.StartupGate.OnboardingContent as Avalonia.Controls.Grid)?.Children.OfType<InnvtOnboardingFlowHost>().FirstOrDefault();
                     Assert.NotNull(flowHost);
                     flowHost!.CurrentStep = InnvtOnboardingStep.Backup;
 
@@ -327,8 +331,9 @@ public sealed class FoliumSpatialShellTests
                         InnvtBackupCadence.Daily,
                         TermsAccepted: true));
                     Assert.Equal(FoliumOnboardingOverlayMode.None, vm1.ActiveOverlayMode);
+                    Assert.Equal(InnvtStartupStage.Workspace, view.StartupGate.ActiveStage);
                     Assert.True(vm1.IsWorkspaceVisible);
-                    Assert.Null(view.OverlayHost.Content);
+                    Assert.Null(view.StartupGate.OnboardingContent);
                 });
             }
             finally
@@ -364,10 +369,11 @@ public sealed class FoliumSpatialShellTests
                     vmUpdate = FoliumShellViewModel.CreateWithStartupGate(tempStateDir, "0.2.0");
                     Assert.Equal(FoliumOnboardingOverlayMode.WhatsNew, vmUpdate.ActiveOverlayMode);
                     Assert.True(vmUpdate.IsWhatsNewOverlayVisible);
-                    Assert.True(vmUpdate.IsWorkspaceVisible);
+                    Assert.False(vmUpdate.IsWorkspaceVisible);
 
                     var view = new MainShellView { DataContext = vmUpdate };
-                    Assert.IsType<InnvtWhatsNewDialog>(view.OverlayHost.Content);
+                    Assert.Equal(InnvtStartupStage.WhatsNew, view.StartupGate.ActiveStage);
+                    Assert.IsType<InnvtWhatsNewDialog>(view.StartupGate.WhatsNewContent);
 
                     using (var wnBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
                         view, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "12-desktop-wave33-whats-new-dark-2x.png")))
@@ -378,20 +384,24 @@ public sealed class FoliumSpatialShellTests
 
                     vmUpdate.DismissWhatsNewOverlay();
                     Assert.Equal(FoliumOnboardingOverlayMode.None, vmUpdate.ActiveOverlayMode);
+                    Assert.Equal(InnvtStartupStage.Workspace, view.StartupGate.ActiveStage);
 
                     // Settings Re-Entry: What's New, Terms, Backup Destination & live CNSA 2.0 Encrypted Backup!
                     vmUpdate.OpenWhatsNewFromSettingsCommand.Execute(null);
                     Assert.Equal(FoliumOnboardingOverlayMode.WhatsNew, vmUpdate.ActiveOverlayMode);
+                    Assert.Equal(InnvtStartupStage.WhatsNew, view.StartupGate.ActiveStage);
                     vmUpdate.CloseSettingsOverlay();
 
                     vmUpdate.OpenTermsFromSettingsCommand.Execute(null);
                     Assert.Equal(FoliumOnboardingOverlayMode.SettingsTerms, vmUpdate.ActiveOverlayMode);
-                    Assert.NotNull(view.OverlayHost.Content);
+                    Assert.Equal(InnvtStartupStage.Workspace, view.StartupGate.ActiveStage);
+                    Assert.NotNull(view.SettingsOverlay.Content);
                     vmUpdate.CloseSettingsOverlay();
 
                     vmUpdate.OpenBackupSettingsCommand.Execute(null);
                     Assert.Equal(FoliumOnboardingOverlayMode.SettingsBackup, vmUpdate.ActiveOverlayMode);
-                    Assert.NotNull(view.OverlayHost.Content);
+                    Assert.Equal(InnvtStartupStage.Workspace, view.StartupGate.ActiveStage);
+                    Assert.NotNull(view.SettingsOverlay.Content);
                     vmUpdate.CloseSettingsOverlay();
 
                     vmUpdate.RunEncryptedBackupNowCommand.Execute(null);
@@ -424,6 +434,99 @@ public sealed class FoliumSpatialShellTests
         {
             if (Directory.Exists(tempStateDir))
                 Directory.Delete(tempStateDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Wave34_Calm_SingleSurface_StartupRecovery_ArchiveReset_NonBlockingQuit_And_Desktop_Mobile_Render_Retina2x()
+    {
+        var outDir = ResolveArtifactsParityDir();
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-ui-wave34-{Guid.NewGuid():N}");
+        var stateDir = Path.Combine(tempRoot, "state");
+        Directory.CreateDirectory(stateDir);
+        File.WriteAllText(Path.Combine(stateDir, "onboarding-state.v1.json"), "{corrupt-state-json");
+
+        FoliumShellViewModel? vm = null;
+        try
+        {
+            var quitCount = 0;
+            HeadlessAvaloniaHarness.RunOnUiThread(() =>
+            {
+                vm = FoliumShellViewModel.CreateWithStartupGate(
+                    stateDirectory: stateDir,
+                    currentAppVersion: "0.1.0",
+                    workspaceRootDirectory: tempRoot,
+                    onQuitRequested: () => quitCount++);
+
+                // 1. Corrupt local profile routes immediately to calm single-surface StartupRecovery (workspace hidden!)
+                Assert.Equal(FoliumOnboardingOverlayMode.StartupRecovery, vm.ActiveOverlayMode);
+                Assert.True(vm.IsStartupRecoveryVisible);
+                Assert.False(vm.IsWorkspaceVisible);
+                Assert.Equal(InnvtStartupStage.StartupRecovery, vm.ActiveStartupStage);
+
+                var view = new MainShellView { DataContext = vm };
+                Assert.Equal(InnvtStartupStage.StartupRecovery, view.StartupGate.ActiveStage);
+                Assert.False(view.Shell.IsVisible);
+
+                var recoveryHost = Assert.IsType<InnvtStartupRecoveryHost>(view.StartupGate.StartupRecoveryContent);
+                Assert.IsType<FoliumLogoSlot>(recoveryHost.LogoContent);
+                Assert.False(recoveryHost.IsTechnicalDetailsExpanded);
+                Assert.False(string.IsNullOrWhiteSpace(recoveryHost.DetailDiagnostics));
+                Assert.DoesNotContain("keychain", recoveryHost.ErrorSummary ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("sqlcipher", recoveryHost.ErrorSummary ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("vault", recoveryHost.ErrorSummary ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+                // 2. Render Retina 2x Desktop Dark, Desktop Light, and Mobile 393x852 Calm Startup Recovery screens
+                using (var darkBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    view, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "13-desktop-wave34-startup-recovery-dark-2x.png")))
+                {
+                    Assert.Equal(2560, darkBmp.Width);
+                    AssertNonBlankVisual(darkBmp, "Wave 34 Desktop Dark Startup Recovery");
+                }
+
+                vm.ToggleThemeCommand.Execute(null);
+                using (var lightBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    view, 1280, 800, ThemeVariant.Light, Path.Combine(outDir, "14-desktop-wave34-startup-recovery-light-2x.png")))
+                {
+                    Assert.Equal(2560, lightBmp.Width);
+                    AssertNonBlankVisual(lightBmp, "Wave 34 Desktop Light Startup Recovery");
+                }
+
+                vm.ToggleThemeCommand.Execute(null);
+                using (var mobileBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    view, 393, 852, ThemeVariant.Dark, Path.Combine(outDir, "15-mobile-wave34-startup-recovery-393x852-dark-2x.png")))
+                {
+                    Assert.Equal(786, mobileBmp.Width);
+                    AssertNonBlankVisual(mobileBmp, "Wave 34 Mobile 393x852 Dark Startup Recovery");
+                }
+
+                // 3. Retry while still broken updates calm status in-place without losing the recovery surface
+                vm.RetryStartupRecoveryCommand.Execute(null);
+                Assert.Equal(InnvtStartupStage.StartupRecovery, view.StartupGate.ActiveStage);
+                Assert.Same(recoveryHost, view.StartupGate.StartupRecoveryContent);
+                Assert.False(string.IsNullOrWhiteSpace(recoveryHost.StatusMessage));
+
+                // 4. Non-blocking Quit MUST fire immediately even if busy
+                vm.IsRecoveryBusy = true;
+                vm.RequestQuitFromRecoveryCommand.Execute(null);
+                Assert.Equal(1, quitCount);
+                vm.IsRecoveryBusy = false;
+
+                // 5. Archive & Start Fresh moves corrupt profile to recovery-archives/ + calls ResetForFreshStart() -> FirstTimeOnboarding!
+                vm.ArchiveAndStartFreshFromRecoveryCommand.Execute(null);
+                Assert.Equal(FoliumOnboardingOverlayMode.FirstRunOnboarding, vm.ActiveOverlayMode);
+                Assert.Equal(InnvtStartupStage.FirstTimeOnboarding, view.StartupGate.ActiveStage);
+                Assert.Null(view.StartupGate.StartupRecoveryContent);
+                Assert.NotNull(view.StartupGate.OnboardingContent);
+                Assert.True(Directory.Exists(Path.Combine(tempRoot, FoliumStartupRecoveryCoordinator.ArchiveFolderName)));
+            });
+        }
+        finally
+        {
+            if (vm is not null)
+                await vm.DisposeAsync();
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
         }
     }
 }

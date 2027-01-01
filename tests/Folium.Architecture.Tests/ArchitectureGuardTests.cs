@@ -279,4 +279,42 @@ public sealed class ArchitectureGuardTests
 
         Assert.Empty(violations);
     }
+
+    [Fact]
+    public void Wave34_Calm_StartupRecovery_GateHost_ResetForFreshStart_And_ZeroJargon_Are_Enforced()
+    {
+        var appRoot = ResolveAppRoot();
+        var mainShellAxaml = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Views", "MainShellView.axaml"));
+        var overlayFactory = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Features", "Onboarding", "FoliumOnboardingOverlayFactory.cs"));
+        var onboardingCoord = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Onboarding", "FoliumOnboardingCoordinator.cs"));
+        var recoveryCoord = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Onboarding", "FoliumStartupRecoveryCoordinator.cs"));
+
+        // Wave 34 single-surface startup gate & calm recovery host adoption
+        Assert.Contains("InnvtStartupGateOverlayHost", mainShellAxaml, StringComparison.Ordinal);
+        Assert.Contains("InnvtStartupRecoveryHost", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("LogoContent = new FoliumLogoSlot", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("IsTechnicalDetailsExpanded = false", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("DetailDiagnostics = issue.TechnicalDiagnostics", overlayFactory, StringComparison.Ordinal);
+
+        // Wave 34 ResetForFreshStart() & RequiresInitialTermsAcceptance wired for both LocalSource and OpenSource
+        Assert.Contains("_gate.ResetForFreshStart()", onboardingCoord, StringComparison.Ordinal);
+        Assert.Contains("RequiresInitialTermsAcceptance", onboardingCoord, StringComparison.Ordinal);
+        Assert.Contains("ProfileArchiveCoordinator.ArchiveProfile", recoveryCoord, StringComparison.Ordinal);
+        Assert.Contains("onboardingCoordinator.ResetForFreshStart()", recoveryCoord, StringComparison.Ordinal);
+
+        // Calm visible recovery copy MUST contain zero raw storage/crypto jargon
+        string[] forbiddenJargon = ["keychain", "sqlcipher", "vault", "sqlite", "pragma", "argon2"];
+        foreach (Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind kind in Enum.GetValues<Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind>())
+        {
+            if (kind == Folium.Infrastructure.Onboarding.FoliumStartupRecoveryKind.None)
+                continue;
+
+            var (title, summary) = Folium.Infrastructure.Onboarding.FoliumStartupRecoveryCoordinator.ResolveCalmCopy(kind);
+            foreach (var term in forbiddenJargon)
+            {
+                Assert.DoesNotContain(term, title, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(term, summary, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
 }

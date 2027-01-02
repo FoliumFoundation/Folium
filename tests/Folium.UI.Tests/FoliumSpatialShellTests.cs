@@ -786,6 +786,22 @@ public sealed class FoliumSpatialShellTests
                         SettleWindow(win);
                         Assert.False(flowHost.IsFullTermsOpen);
                         Assert.False(overlay.IsVisible);
+
+                        // Wave 37.1 hotfix guard: live post-Show() IsReducedMotion toggle (true -> false -> true)
+                        // MUST NOT throw InvalidOperationException from ControlTheme hot-swapping or corrupt calm disclosure styling.
+                        flowHost.IsReducedMotion = false;
+                        SettleWindow(win);
+                        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        SettleWindow(win);
+                        Assert.False(body.IsVisible);
+
+                        flowHost.IsReducedMotion = true;
+                        SettleWindow(win);
+                        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        SettleWindow(win);
+                        Assert.True(body.IsVisible);
+                        AssertNotFluentBlue(toggle.Background, $"Toggle post-IsReducedMotion ({theme})");
+                        AssertNotFluentBlue(toggleBorder.Background, $"ToggleBorder post-IsReducedMotion ({theme})");
                     }
                     finally
                     {
@@ -840,6 +856,14 @@ public sealed class FoliumSpatialShellTests
                             doneBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                             SettleWindow(win);
                             Assert.False(fullOverlay.IsVisible);
+
+                            // Wave 37.1: post-Show() IsReducedMotion toggle (true -> false -> true) on Settings Terms accordion
+                            var termsCard = control.GetVisualDescendants().OfType<InnvtExpandableAgreementCard>().First();
+                            termsCard.IsReducedMotion = false;
+                            SettleWindow(win);
+                            termsCard.IsReducedMotion = true;
+                            SettleWindow(win);
+                            Assert.True(termsCard.IsExpanded);
                         }
                     }
                     finally

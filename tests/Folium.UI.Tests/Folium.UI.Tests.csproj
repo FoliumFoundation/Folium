@@ -20,6 +20,7 @@
     <ProjectReference Include="../../src/Folium.UI/Folium.UI.csproj" />
     <ProjectReference Include="../../src/Folium.Desktop/Folium.Desktop.csproj" />
     <ProjectReference Include="$(InnvtFrameworkRoot)/src/Innvt.Framework.Avalonia/Innvt.Framework.Avalonia.csproj" />
+    <Compile Include="../Folium.Core.Tests/Fixtures/FoliumSampleWorkspaceFixture.cs" Link="Fixtures/FoliumSampleWorkspaceFixture.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

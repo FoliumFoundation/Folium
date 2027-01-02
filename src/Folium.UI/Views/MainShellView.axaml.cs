@@ -194,12 +194,26 @@ public partial class MainShellView : UserControl
                 break;
 
             case FoliumOnboardingOverlayMode.SettingsBackup:
-                SettingsOverlayHost.Content = FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(
-                    vm.OnboardingCoordinator,
-                    vm.IsSolidGlass,
-                    () => vm.CompleteSettingsBackupUpdate(),
-                    () => vm.CloseSettingsOverlay(),
-                    isReducedMotion: UseReducedMotionForOverlays);
+                SettingsOverlayHost.Content =
+#if !INNVT_FRAMEWORK_OPENSOURCE
+                    FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(
+                        vm.OnboardingCoordinator,
+                        vm.WorkspaceVaultPassphrase,
+                        vm.IsSolidGlass,
+                        () => vm.RunEncryptedBackupNowAsync(),
+                        result => vm.HandleBackupMigrationCompleted(result),
+                        () => vm.CloseSettingsOverlay(),
+                        isReducedMotion: UseReducedMotionForOverlays);
+#else
+                    FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(
+                        vm.OnboardingCoordinator,
+                        vm.WorkspaceVaultPassphrase,
+                        vm.IsSolidGlass,
+                        () => vm.RunEncryptedBackupNowAsync(),
+                        () => vm.CompleteSettingsBackupUpdate(),
+                        () => vm.CloseSettingsOverlay(),
+                        isReducedMotion: UseReducedMotionForOverlays);
+#endif
                 break;
 
             case FoliumOnboardingOverlayMode.SettingsTerms:

@@ -6,11 +6,11 @@
   <ScrollViewer VerticalScrollBarVisibility="Auto">
     <Grid ColumnDefinitions="*,*" ColumnSpacing="14" Margin="4,0,4,16">
 
-      <!-- Left: Sovereign Global ID Custody & Recovery Kit (D07 / S01) -->
+      <!-- Left: Sovereign Global ID Custody, Recovery Kit & Wave 38 Live Backup Destination Switching -->
       <Border Classes="folium-card">
         <StackPanel Spacing="12">
           <TextBlock Text="Sovereign Global ID &amp; Hardware Key Custody" FontSize="17" FontWeight="SemiBold" />
-          <TextBlock Text="Private Ed25519 + ML-DSA-87 keys stay sealed inside local SQLCipher AES-256 vault protected by memory-hard Argon2id (64 MiB) &amp; signed platform key custody — zero legacy macOS Keychain prompts, never uploaded to cloud servers."
+          <TextBlock Text="Private Ed25519 + ML-DSA-87 keys stay sealed inside your local SQLCipher AES-256 vault protected by memory-hard Argon2id (64 MiB) and signed platform key custody — never uploaded unencrypted."
                      FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
 
           <Border Classes="folium-card-verified">
@@ -22,39 +22,33 @@
 
           <Border Classes="folium-card-compact">
             <StackPanel Spacing="8">
-              <TextBlock Text="24-WORD OFFLINE RECOVERY KIT (CHECKSUMMED + 2-OF-3 SHAMIR READY)" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumDraftBrush}" />
+              <TextBlock Text="24-WORD LOCAL RECOVERY KIT (CHECKSUMMED + 2-OF-3 SHAMIR READY)" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumDraftBrush}" />
               <TextBlock Text="{Binding RecoveryPhrasePreview}" FontSize="11" FontFamily="JetBrains Mono, Menlo, monospace"
                          Foreground="{DynamicResource FoliumPlatinumTextBrush}" TextWrapping="Wrap" />
               <TextBlock Text="{Binding ShamirVerificationStatus}" FontSize="11.5"
                          Foreground="{DynamicResource InnvtBrandAccentTextBrush}" TextWrapping="Wrap" />
-              <Button Classes="primary compact" Content="Verify 2-of-3 Shamir Recovery Kit Offline"
+              <Button Classes="primary compact" Content="Verify 2-of-3 Shamir Recovery Kit"
                       Command="{Binding VerifyShamirRecoveryKitCommand}" HorizontalAlignment="Left"
-                      AutomationProperties.Name="Verify 2-of-3 Shamir Recovery Kit Offline" />
+                      AutomationProperties.Name="Verify 2-of-3 Shamir Recovery Kit" />
             </StackPanel>
           </Border>
 
-          <!-- Wave 33 CNSA 2.0 Encrypted Backup Choice & Settings Re-Entry -->
+          <!-- Wave 38 Live Backup Destination Settings & Transactional Migration Host -->
           <Border Classes="folium-card-compact">
-            <StackPanel Spacing="8">
-              <TextBlock Text="CNSA 2.0 ENCRYPTED BACKUP &amp; ONBOARDING" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
-              <TextBlock Text="{Binding BackupDestinationSummary}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <StackPanel Spacing="10">
+              <TextBlock Text="ENCRYPTED BACKUP DESTINATION &amp; LIVE MIGRATION (CNSA 2.0 + SQLCIPHER)" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
               <TextBlock Text="{Binding VaultKdfSummary}" FontSize="11" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-              <TextBlock Text="{Binding BackupActionStatus}" FontSize="11.5" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" TextWrapping="Wrap" />
-              <TextBlock Text="Innvt One Cloud Sync · Coming Soon (Paid Subscription — delivered via Innvt Framework)"
-                         FontSize="11" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+              <ContentControl x:Name="BackupDestinationSettingsHost"
+                              HorizontalAlignment="Stretch"
+                              AutomationProperties.Name="Encrypted Backup Destination and Live Migration Controls" />
+              <TextBlock Text="{Binding BackupActionStatus}" FontSize="11" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" TextWrapping="Wrap" />
               <WrapPanel Orientation="Horizontal">
-                <Button Classes="primary compact" Content="Change Backup Destination" Margin="0,0,8,6"
-                        Command="{Binding OpenBackupSettingsCommand}"
-                        AutomationProperties.Name="Change Encrypted Backup Destination" />
-                <Button Classes="subtle compact" Content="Run Encrypted Backup Now" Margin="0,0,8,6"
-                        Command="{Binding RunEncryptedBackupNowCommand}"
-                        AutomationProperties.Name="Run CNSA 2.0 Encrypted Vault Backup Now" />
-                <Button Classes="subtle compact" Content="What's New (v0.1.0)" Margin="0,0,8,6"
+                <Button Classes="subtle compact" Content="What's New (v0.1.0)" Margin="0,0,8,4"
                         Command="{Binding OpenWhatsNewFromSettingsCommand}"
                         AutomationProperties.Name="Re-open What's New Release Highlights" />
-                <Button Classes="subtle compact" Content="Terms &amp; Privacy" Margin="0,0,0,6"
+                <Button Classes="subtle compact" Content="Terms &amp; Privacy" Margin="0,0,0,4"
                         Command="{Binding OpenTermsFromSettingsCommand}"
-                        AutomationProperties.Name="Re-open Terms and Cryptographic Self-Custody Privacy" />
+                        AutomationProperties.Name="Re-open Terms and Privacy Sheet" />
               </WrapPanel>
             </StackPanel>
           </Border>
@@ -65,19 +59,19 @@
       <Border Grid.Column="1" Classes="folium-card">
         <StackPanel Spacing="12">
           <TextBlock Text="Privacy Policy [U], Ava Core AI &amp; 22 Languages" FontSize="17" FontWeight="SemiBold" />
-          <TextBlock Text="Signature-preserving offline translation across 22 Eighth Schedule Indian languages + English (incl. live RTL Urdu, Kashmiri &amp; Sindhi)."
+          <TextBlock Text="Signature-preserving local translation across 22 Eighth Schedule Indian languages + English (incl. live RTL Urdu, Kashmiri &amp; Sindhi)."
                      FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
 
           <Border Classes="folium-card-compact">
             <StackPanel Spacing="8">
-              <TextBlock Text="Air-Gapped Offline Wallet &amp; Spatial Surface" FontSize="13.5" FontWeight="SemiBold" />
+              <TextBlock Text="Air-Gapped Local Wallet &amp; Spatial Surface" FontSize="13.5" FontWeight="SemiBold" />
               <TextBlock Text="Zero raw-PII cloud egress · Local Ava Core Indic OCR outputs quarantined strictly as [A] drafts."
                          FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
               <WrapPanel Orientation="Horizontal">
                 <CheckBox IsChecked="{Binding IsAirGappedOfflineOnly}"
-                          Content="Air-Gapped Offline Only"
+                          Content="Air-Gapped Local Only"
                           Margin="0,0,12,4"
-                          AutomationProperties.Name="Toggle Air-Gapped Offline Wallet Mode" />
+                          AutomationProperties.Name="Toggle Air-Gapped Local Wallet Mode" />
                 <Button Classes="subtle compact" Content="{Binding GlassMaterialLabel}"
                         Command="{Binding ToggleGlassMaterialCommand}" Margin="0,0,0,4"
                         AutomationProperties.Name="Toggle Frosted Glass vs Solid Surface Material" />

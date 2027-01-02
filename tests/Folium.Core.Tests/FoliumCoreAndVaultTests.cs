@@ -7,6 +7,7 @@ using System.Text;
 using Folium.Core.Crypto;
 using Folium.Core.Domain;
 using Folium.Core.Services;
+using Folium.Core.Tests.Fixtures;
 using Folium.Infrastructure.AI;
 using Folium.Infrastructure.Memory;
 using Folium.Infrastructure.Onboarding;
@@ -17,6 +18,7 @@ using Innvt.Framework.Abstractions.Security;
 using Innvt.Framework.AI.Abstractions;
 using Innvt.Framework.AI.Ava;
 using Innvt.Framework.Contracts.Crypto;
+using Innvt.Framework.Core.Onboarding;
 using Innvt.Framework.Core.Protection;
 using Innvt.Framework.Core.Recovery;
 using Microsoft.Data.Sqlite;
@@ -1203,6 +1205,264 @@ public sealed class FoliumCoreAndVaultTests
         {
             Assert.DoesNotContain("100% offline", highlight.UserBenefit, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    [Fact]
+    public async Task Wave38_LiveBackupDestinationMigration_SQLCipherSnapshot_Conflict_Guards_And_CrashRecovery_Work()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-wave38-mig-{Guid.NewGuid():N}");
+        var stateDir = Path.Combine(tempRoot, "state");
+        var cloudA = Path.Combine(tempRoot, "CloudA-GoogleDrive");
+        var cloudB = Path.Combine(tempRoot, "CloudB-OneDrive");
+        var customDir = Path.Combine(tempRoot, "ExternalDrive-Custom");
+        Directory.CreateDirectory(stateDir);
+        Directory.CreateDirectory(cloudA);
+        Directory.CreateDirectory(cloudB);
+        Directory.CreateDirectory(customDir);
+
+        const string vaultPass = "wave38-strong-workspace-passphrase-2027";
+        const string foreignPass = "different-workspace-key-passphrase-2027";
+
+        try
+        {
+            var coord = new FoliumOnboardingCoordinator(stateDir, localBackupFallbackRoot: tempRoot, currentAppVersion: "0.1.0");
+            coord.CompleteOnboarding(InnvtBackupProvider.LocalOnly, null, InnvtBackupCadence.Daily);
+
+            // 1. Live vault directory & Local backup root MUST be strictly disjoint siblings (<root>/vault vs <root>/backups)
+            Assert.NotEqual(coord.LiveVaultDirectory, coord.LocalBackupRootDirectory);
+            Assert.DoesNotContain(coord.LiveVaultDirectory + Path.DirectorySeparatorChar, coord.LocalBackupRootDirectory, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(coord.LocalBackupRootDirectory + Path.DirectorySeparatorChar, coord.LiveVaultDirectory, StringComparison.OrdinalIgnoreCase);
+
+            // Seed real encrypted SQLCipher vault in LiveVaultDirectory
+            var engine = new FoliumCredentialEngine();
+            var fixture = FoliumSampleWorkspaceFixture.CreateDeterministic(engine);
+            var liveDbPath = Path.Combine(coord.LiveVaultDirectory, FoliumBackupSnapshotTransferAdapter.VaultFileName);
+            var liveVault = new FoliumVaultStore(liveDbPath, vaultPass);
+            await liveVault.InitializeAsync(ct);
+            await liveVault.UpsertIdentityAsync(fixture.HolderProfile, ct);
+            foreach (var cred in fixture.HolderCredentials)
+            {
+                var verdict = engine.VerifyCredentialOffline(cred);
+                await liveVault.UpsertCredentialAsync(cred, verdict.Status, ct);
+            }
+
+            // 2. Seed an initial LocalOnly backup, then move LocalOnly -> CloudA (GoogleDrive) with RemoveAfterVerifiedCommit
+            using var migCoord = coord.CreateBackupMigrationCoordinator(vaultPass);
+            var localBackupDir = coord.ResolveBackupDirectoryFor(InnvtBackupProvider.LocalOnly);
+            var seedLocalReq = new InnvtBackupMigrationRequest
+            {
+                AppId = FoliumOnboardingContent.ApplicationId,
+                AppVersion = "0.1.0",
+                DatabaseSchemaVersion = FoliumVaultStore.CurrentSchemaVersion,
+                KeyFingerprintSha256 = FoliumBackupSnapshotTransferAdapter.ComputeKeyFingerprintSha256(vaultPass),
+                LiveVaultDirectory = coord.LiveVaultDirectory,
+                Source = new InnvtBackupEndpoint(InnvtBackupProvider.LocalOnly, Path.Combine(tempRoot, "UnusedSeedSource"), InnvtBackupCadence.Daily),
+                Target = new InnvtBackupEndpoint(InnvtBackupProvider.LocalOnly, localBackupDir, InnvtBackupCadence.Daily),
+                OldDisposition = InnvtBackupOldDestinationDisposition.KeepOldCopy,
+                FreeSpaceSafetyBufferBytes = 1024,
+            };
+            var resSeedLocal = await migCoord.MigrateAsync(seedLocalReq, cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.Succeeded, resSeedLocal.Status);
+            Assert.True(File.Exists(Path.Combine(localBackupDir, InnvtBackupArchiveManifest.FileName)));
+            Assert.True(File.Exists(Path.Combine(localBackupDir, FoliumBackupSnapshotTransferAdapter.VaultFileName)));
+
+            var toCloudAReq = coord.CreateBackupMigrationRequest(
+                vaultPassphrase: vaultPass,
+                targetProvider: InnvtBackupProvider.GoogleDrive,
+                targetCustomPath: null,
+                targetCadence: InnvtBackupCadence.Daily,
+                oldDisposition: InnvtBackupOldDestinationDisposition.RemoveAfterVerifiedCommit,
+                explicitTargetDirectory: cloudA,
+                freeSpaceSafetyBufferBytes: 1024);
+
+            var resA = await migCoord.MigrateAsync(toCloudAReq, cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.Succeeded, resA.Status);
+            Assert.NotNull(resA.CommittedManifest);
+            Assert.Equal(InnvtBackupProvider.GoogleDrive, coord.CurrentState.BackupProvider);
+            Assert.True(File.Exists(Path.Combine(cloudA, InnvtBackupArchiveManifest.FileName)));
+            Assert.True(File.Exists(Path.Combine(cloudA, FoliumBackupSnapshotTransferAdapter.VaultFileName)));
+            Assert.True(File.Exists(Path.Combine(cloudA, FoliumBackupSnapshotTransferAdapter.KdfSidecarFileName)));
+            Assert.False(File.Exists(Path.Combine(cloudA, FoliumBackupSnapshotTransferAdapter.VaultFileName + "-wal")));
+            Assert.False(File.Exists(Path.Combine(cloudA, FoliumBackupSnapshotTransferAdapter.VaultFileName + "-shm")));
+            // Old LocalOnly backup artifacts cleaned up, while live SQLCipher vault remains 100% untouched!
+            Assert.False(File.Exists(Path.Combine(localBackupDir, InnvtBackupArchiveManifest.FileName)));
+            Assert.False(File.Exists(Path.Combine(localBackupDir, FoliumBackupSnapshotTransferAdapter.VaultFileName)));
+            Assert.True(File.Exists(liveDbPath));
+
+            // 3. CloudA -> CloudB (OneDrive) with KeepOldCopy (both destinations stay intact!)
+            var toCloudBReq = new InnvtBackupMigrationRequest
+            {
+                AppId = FoliumOnboardingContent.ApplicationId,
+                AppVersion = "0.1.0",
+                DatabaseSchemaVersion = FoliumVaultStore.CurrentSchemaVersion,
+                KeyFingerprintSha256 = FoliumBackupSnapshotTransferAdapter.ComputeKeyFingerprintSha256(vaultPass),
+                LiveVaultDirectory = coord.LiveVaultDirectory,
+                Source = new InnvtBackupEndpoint(InnvtBackupProvider.GoogleDrive, cloudA, InnvtBackupCadence.Daily),
+                Target = new InnvtBackupEndpoint(InnvtBackupProvider.OneDrive, cloudB, InnvtBackupCadence.Weekly),
+                OldDisposition = InnvtBackupOldDestinationDisposition.KeepOldCopy,
+                FreeSpaceSafetyBufferBytes = 1024,
+                CommitPreferenceAsync = (ep, _) =>
+                {
+                    coord.UpdateBackupPreference(ep.Provider, ep.CustomPath, ep.Cadence);
+                    return Task.CompletedTask;
+                },
+            };
+            var resB = await migCoord.MigrateAsync(toCloudBReq, cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.Succeeded, resB.Status);
+            Assert.Equal(InnvtBackupProvider.OneDrive, coord.CurrentState.BackupProvider);
+            Assert.True(File.Exists(Path.Combine(cloudA, FoliumBackupSnapshotTransferAdapter.VaultFileName)));
+            Assert.True(File.Exists(Path.Combine(cloudB, FoliumBackupSnapshotTransferAdapter.VaultFileName)));
+
+            // 4. Target conflict resolution (CloudB -> CloudA which already has a verified matching-key backup):
+            var conflictPromptReq = toCloudBReq with
+            {
+                Source = new InnvtBackupEndpoint(InnvtBackupProvider.OneDrive, cloudB, InnvtBackupCadence.Weekly),
+                Target = new InnvtBackupEndpoint(InnvtBackupProvider.GoogleDrive, cloudA, InnvtBackupCadence.Daily),
+                ConflictResolution = InnvtBackupTargetConflictResolution.Prompt,
+            };
+            var resConflict = await migCoord.MigrateAsync(conflictPromptReq, cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.TargetBackupConflict, resConflict.Status);
+            Assert.NotNull(resConflict.Conflict);
+            Assert.True(resConflict.Conflict!.IsVerifiedIntact);
+            Assert.True(resConflict.Conflict.KeyFingerprintMatches);
+
+            // 4b. Cancel leaves OneDrive active
+            var resCancel = await migCoord.MigrateAsync(
+                conflictPromptReq with { ConflictResolution = InnvtBackupTargetConflictResolution.Cancel },
+                cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.Cancelled, resCancel.Status);
+            Assert.Equal(InnvtBackupProvider.OneDrive, coord.CurrentState.BackupProvider);
+
+            // 4c. RestoreFromExistingTarget restores verified backup into live vault cleanly
+            var resRestore = await migCoord.MigrateAsync(
+                conflictPromptReq with { ConflictResolution = InnvtBackupTargetConflictResolution.RestoreFromExistingTarget },
+                cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.Succeeded, resRestore.Status);
+            Assert.Equal(InnvtBackupProvider.GoogleDrive, coord.CurrentState.BackupProvider);
+
+            // 4d. Foreign-key target backup rejects Restore (KeyFingerprintMismatch) and allows OverwriteTargetWithCurrent
+            using var foreignCoord = coord.CreateBackupMigrationCoordinator(foreignPass);
+            var foreignLiveDir = Path.Combine(tempRoot, "ForeignLiveVault");
+            var foreignBackupReq = new InnvtBackupMigrationRequest
+            {
+                AppId = FoliumOnboardingContent.ApplicationId,
+                AppVersion = "0.1.0",
+                DatabaseSchemaVersion = FoliumVaultStore.CurrentSchemaVersion,
+                KeyFingerprintSha256 = FoliumBackupSnapshotTransferAdapter.ComputeKeyFingerprintSha256(foreignPass),
+                LiveVaultDirectory = foreignLiveDir,
+                Source = new InnvtBackupEndpoint(InnvtBackupProvider.LocalOnly, Path.Combine(tempRoot, "ForeignLocal"), InnvtBackupCadence.Daily),
+                Target = new InnvtBackupEndpoint(InnvtBackupProvider.CustomFolder, customDir, InnvtBackupCadence.Daily, customDir),
+                OldDisposition = InnvtBackupOldDestinationDisposition.KeepOldCopy,
+                FreeSpaceSafetyBufferBytes = 1024,
+            };
+            var resForeignSeed = await foreignCoord.MigrateAsync(foreignBackupReq, cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.Succeeded, resForeignSeed.Status);
+
+            var mismatchedRestoreReq = conflictPromptReq with
+            {
+                Source = new InnvtBackupEndpoint(InnvtBackupProvider.GoogleDrive, cloudA, InnvtBackupCadence.Daily),
+                Target = new InnvtBackupEndpoint(InnvtBackupProvider.CustomFolder, customDir, InnvtBackupCadence.Daily, customDir),
+                ConflictResolution = InnvtBackupTargetConflictResolution.RestoreFromExistingTarget,
+            };
+            var resMismatch = await migCoord.MigrateAsync(mismatchedRestoreReq, cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.KeyFingerprintMismatch, resMismatch.Status);
+
+            var resOverwrite = await migCoord.MigrateAsync(
+                mismatchedRestoreReq with { ConflictResolution = InnvtBackupTargetConflictResolution.OverwriteTargetWithCurrent },
+                cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.Succeeded, resOverwrite.Status);
+            Assert.Equal(InnvtBackupProvider.CustomFolder, coord.CurrentState.BackupProvider);
+
+            // 5. Edge-case guards: nested live-vault path, .icloud stub, insufficient free space
+            var nestedReq = toCloudBReq with
+            {
+                Source = new InnvtBackupEndpoint(InnvtBackupProvider.CustomFolder, customDir, InnvtBackupCadence.Daily, customDir),
+                Target = new InnvtBackupEndpoint(InnvtBackupProvider.CustomFolder, Path.Combine(coord.LiveVaultDirectory, "nested"), InnvtBackupCadence.Daily),
+            };
+            var resNested = await migCoord.MigrateAsync(nestedReq, cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.InvalidNestedOrLiveVaultPath, resNested.Status);
+
+            var stubSourceDir = Path.Combine(tempRoot, "StubSource");
+            Directory.CreateDirectory(stubSourceDir);
+            File.WriteAllText(Path.Combine(stubSourceDir, ".folium-vault.db.icloud"), "placeholder");
+            var stubTargetDir = Path.Combine(tempRoot, "StubTarget");
+            Directory.CreateDirectory(stubTargetDir);
+            var resStub = await migCoord.MigrateAsync(
+                toCloudBReq with
+                {
+                    Source = new InnvtBackupEndpoint(InnvtBackupProvider.AppleICloudDrive, stubSourceDir, InnvtBackupCadence.Daily),
+                    Target = new InnvtBackupEndpoint(InnvtBackupProvider.LocalOnly, stubTargetDir, InnvtBackupCadence.Daily),
+                },
+                cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.SourceCloudFilesNotDownloaded, resStub.Status);
+
+            using var lowSpaceCoord = coord.CreateBackupMigrationCoordinator(vaultPass, probe: new LowSpaceTestProbe(512L));
+            var lowSpaceTarget = Path.Combine(tempRoot, "LowSpaceTarget");
+            Directory.CreateDirectory(lowSpaceTarget);
+            var resLowSpace = await lowSpaceCoord.MigrateAsync(
+                toCloudBReq with
+                {
+                    Source = new InnvtBackupEndpoint(InnvtBackupProvider.CustomFolder, customDir, InnvtBackupCadence.Daily, customDir),
+                    Target = new InnvtBackupEndpoint(InnvtBackupProvider.LocalOnly, lowSpaceTarget, InnvtBackupCadence.Daily),
+                    FreeSpaceSafetyBufferBytes = 1024 * 1024,
+                },
+                cancellationToken: ct);
+            Assert.Equal(InnvtBackupMigrationStatus.InsufficientSpace, resLowSpace.Status);
+
+            // 6. Crash recovery: RecoverInterruptedBackupMigrationAsync cleans orphaned staging & restores aside files
+            var interruptedTarget = Path.Combine(tempRoot, "InterruptedTarget");
+            var orphanStaging = Path.Combine(interruptedTarget, ".innvt-migration-staging-deadbeef");
+            var orphanAside = Path.Combine(interruptedTarget, ".innvt-migration-prev-deadbeef");
+            Directory.CreateDirectory(orphanStaging);
+            Directory.CreateDirectory(orphanAside);
+            File.WriteAllText(Path.Combine(orphanStaging, "partial.tmp"), "incomplete");
+            File.WriteAllText(Path.Combine(orphanAside, "prior.enc"), "intact-prior");
+
+            var journalStore = new FileBackupMigrationJournalStore(stateDir);
+            await journalStore.SaveAsync(new InnvtBackupMigrationJournalEntry
+            {
+                MigrationId = "deadbeef",
+                Stage = InnvtBackupMigrationStage.Staged,
+                Source = new InnvtBackupEndpoint(InnvtBackupProvider.CustomFolder, customDir, InnvtBackupCadence.Daily, customDir),
+                Target = new InnvtBackupEndpoint(InnvtBackupProvider.LocalOnly, interruptedTarget, InnvtBackupCadence.Daily),
+                StagingDirectoryPath = orphanStaging,
+                BackupAsideDirectoryPath = orphanAside,
+                Disposition = InnvtBackupOldDestinationDisposition.RemoveAfterVerifiedCommit,
+                UpdatedUtc = DateTimeOffset.UtcNow,
+            }, ct);
+
+            var recoveryReport = await coord.RecoverInterruptedBackupMigrationAsync(vaultPass, ct);
+            Assert.True(recoveryReport.FoundInterruptedMigration);
+            Assert.Equal(InnvtBackupMigrationStatus.Succeeded, recoveryReport.Status);
+            Assert.False(Directory.Exists(orphanStaging));
+            Assert.False(Directory.Exists(orphanAside));
+            Assert.True(File.Exists(Path.Combine(interruptedTarget, "prior.enc")));
+            Assert.Null(await journalStore.LoadAsync(ct));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    private sealed class LowSpaceTestProbe(long availableBytes) : IBackupDestinationProbe
+    {
+        public string NormalizeCanonicalPath(string path) => FileSystemBackupDestinationProbe.Instance.NormalizeCanonicalPath(path);
+
+        public Task<InnvtBackupDestinationProbeResult> ProbeWriteAccessAsync(string targetDirectory, CancellationToken cancellationToken) =>
+            Task.FromResult(new InnvtBackupDestinationProbeResult(
+                IsReachable: true,
+                IsWritable: true,
+                CanonicalDirectoryPath: NormalizeCanonicalPath(targetDirectory),
+                AvailableFreeBytes: availableBytes));
+
+        public Task<IReadOnlyList<string>> DetectUnhydratedCloudStubsAsync(string directory, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+        public long? TryGetAvailableFreeSpaceBytes(string targetDirectory) => availableBytes;
     }
 
     private sealed class InMemoryCustodyTransferProvider(InnvtSecureStorageCustodyMode mode) : ICustodyTransferMasterKeyProvider

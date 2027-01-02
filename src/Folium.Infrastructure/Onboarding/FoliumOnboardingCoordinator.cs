@@ -26,14 +26,25 @@ public enum FoliumStartupPhase
 
 /// <summary>
 /// Cross-platform onboarding state, startup routing, WhatsApp-style backup destination resolution,
-/// and CNSA 2.0 PQC encrypted backup integration for Folium.
-/// Uses Framework Wave 33 <see cref="InnvtOnboardingStateStore"/>, <see cref="InnvtOnboardingGate"/>,
-/// and <see cref="InnvtBackupLocationResolver"/> in <c>LocalSource</c> builds and Apache-2.0
+/// Wave 38 live backup destination migration coordination (strictly disjoint live vault vs local
+/// backup root), and CNSA 2.0 PQC encrypted backup integration for Folium.
+/// Uses Framework Wave 33/38 services in <c>LocalSource</c> builds and Apache-2.0
 /// <c>Innvt.Framework.Contracts.Onboarding</c> in <c>OpenSource</c> builds.
 /// </summary>
 public sealed class FoliumOnboardingCoordinator
 {
+    public const string LiveVaultSubfolderName = "vault";
+    public const string LocalBackupsSubfolderName = "backups";
+
+    private static readonly JsonSerializerOptions ManifestReadOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+    };
+
     private readonly string _stateDirectory;
+    private readonly string _workspaceRootDirectory;
+    private readonly string _liveVaultDirectory;
     private readonly string _localBackupFallbackRoot;
     private readonly string _currentAppVersion;
     private readonly FoliumPqcBackupService _backupService;
@@ -54,16 +65,26 @@ public sealed class FoliumOnboardingCoordinator
         string? localBackupFallbackRoot = null,
         string currentAppVersion = FoliumOnboardingContent.CurrentAppVersion,
         IInnvtBackupEnvironmentProbe? backupProbe = null,
-        FoliumPqcBackupService? backupService = null)
+        FoliumPqcBackupService? backupService = null,
+        string? liveVaultDirectory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stateDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(currentAppVersion);
 
         _stateDirectory = Path.GetFullPath(stateDirectory);
         Directory.CreateDirectory(_stateDirectory);
-        _localBackupFallbackRoot = string.IsNullOrWhiteSpace(localBackupFallbackRoot)
-            ? Path.Combine(_stateDirectory, "LocalVault")
+
+        _workspaceRootDirectory = string.IsNullOrWhiteSpace(localBackupFallbackRoot)
+            ? Directory.GetParent(Path.TrimEndingDirectorySeparator(_stateDirectory))?.FullName ?? _stateDirectory
             : Path.GetFullPath(localBackupFallbackRoot);
+
+        // Enforce strictly disjoint sibling folders (<workspace>/vault vs <workspace>/backups)
+        // so LocalOnly <-> Cloud/Custom live destination switching never hits InvalidNestedOrLiveVaultPath.
+        _liveVaultDirectory = string.IsNullOrWhiteSpace(liveVaultDirectory)
+            ? Path.Combine(_workspaceRootDirectory, LiveVaultSubfolderName)
+            : Path.GetFullPath(liveVaultDirectory);
+        _localBackupFallbackRoot = Path.Combine(_workspaceRootDirectory, LocalBackupsSubfolderName);
+
         _currentAppVersion = currentAppVersion.Trim();
         _backupService = backupService ?? new FoliumPqcBackupService();
 
@@ -112,10 +133,6 @@ public sealed class FoliumOnboardingCoordinator
         InnvtBackupCadence cadence) =>
         _gate.UpdateBackupPreference(provider, customFolderPath, cadence);
 
-    /// <summary>
-    /// Clears persisted and in-memory onboarding state after an archive/fresh-start recovery reset
-    /// so startup routing evaluates cleanly as <see cref="FoliumStartupPhase.FirstRun"/>.
-    /// </summary>
     public InnvtOnboardingState ResetForFreshStart() =>
         _gate.ResetForFreshStart();
 
@@ -125,11 +142,113 @@ public sealed class FoliumOnboardingCoordinator
     public string ResolveActiveBackupDirectory()
     {
         var state = CurrentState;
+        return ResolveBackupDirectoryFor(state.BackupProvider, state.BackupCustomPath);
+    }
+
+    public string ResolveBackupDirectoryFor(InnvtBackupProvider provider, string? customFolderPath = null)
+    {
+        var safeProvider = provider == InnvtBackupProvider.InnvtOneFuture
+            ? InnvtBackupProvider.LocalOnly
+            : provider;
         return _locationResolver.ResolveBackupDirectory(
-            state.BackupProvider,
+            safeProvider,
             FoliumOnboardingContent.AppDisplayName,
             _localBackupFallbackRoot,
-            state.BackupCustomPath);
+            customFolderPath);
+    }
+
+    public InnvtBackupDestinationMigrationCoordinator CreateBackupMigrationCoordinator(
+        string vaultPassphrase,
+        IBackupDestinationProbe? probe = null,
+        IBackupScheduledSyncPauseHandle? pauseHandle = null)
+    {
+        var adapter = new FoliumBackupSnapshotTransferAdapter(vaultPassphrase, _backupService.CryptoProvider);
+        var journalStore = new FileBackupMigrationJournalStore(_stateDirectory);
+        return new InnvtBackupDestinationMigrationCoordinator(adapter, journalStore, probe, pauseHandle);
+    }
+
+    public InnvtBackupMigrationRequest CreateBackupMigrationRequest(
+        string vaultPassphrase,
+        InnvtBackupProvider targetProvider,
+        string? targetCustomPath,
+        InnvtBackupCadence targetCadence,
+        InnvtBackupOldDestinationDisposition oldDisposition = InnvtBackupOldDestinationDisposition.RemoveAfterVerifiedCommit,
+        InnvtBackupTargetConflictResolution conflictResolution = InnvtBackupTargetConflictResolution.Prompt,
+        string? explicitTargetDirectory = null,
+        long? freeSpaceSafetyBufferBytes = null)
+    {
+        var state = CurrentState;
+        var sourceProvider = state.BackupProvider == InnvtBackupProvider.InnvtOneFuture
+            ? InnvtBackupProvider.LocalOnly
+            : state.BackupProvider;
+        var sourceDir = ResolveBackupDirectoryFor(sourceProvider, state.BackupCustomPath);
+        var targetDir = !string.IsNullOrWhiteSpace(explicitTargetDirectory)
+            ? Path.GetFullPath(explicitTargetDirectory)
+            : ResolveBackupDirectoryFor(targetProvider, targetCustomPath);
+
+        var effectiveDisposition = oldDisposition == InnvtBackupOldDestinationDisposition.RemoveAfterVerifiedCommit
+            && sourceProvider == InnvtBackupProvider.LocalOnly
+            && !Directory.Exists(sourceDir)
+            ? InnvtBackupOldDestinationDisposition.KeepOldCopy
+            : oldDisposition;
+
+        return new InnvtBackupMigrationRequest
+        {
+            AppId = FoliumOnboardingContent.ApplicationId,
+            AppVersion = _currentAppVersion,
+            DatabaseSchemaVersion = FoliumVaultStore.CurrentSchemaVersion,
+            KeyFingerprintSha256 = FoliumBackupSnapshotTransferAdapter.ComputeKeyFingerprintSha256(vaultPassphrase),
+            LiveVaultDirectory = _liveVaultDirectory,
+            Source = new InnvtBackupEndpoint(sourceProvider, sourceDir, state.BackupCadence, state.BackupCustomPath),
+            Target = new InnvtBackupEndpoint(targetProvider, targetDir, targetCadence, targetCustomPath),
+            OldDisposition = effectiveDisposition,
+            ConflictResolution = conflictResolution,
+            FreeSpaceSafetyBufferBytes = freeSpaceSafetyBufferBytes ?? InnvtBackupMigrationRequest.DefaultFreeSpaceSafetyBufferBytes,
+            CommitPreferenceAsync = (endpoint, _) =>
+            {
+                UpdateBackupPreference(endpoint.Provider, endpoint.CustomPath, endpoint.Cadence);
+                return Task.CompletedTask;
+            },
+        };
+    }
+
+    public async Task<InnvtBackupRecoveryReport> RecoverInterruptedBackupMigrationAsync(
+        string vaultPassphrase,
+        CancellationToken cancellationToken = default)
+    {
+        using var coordinator = CreateBackupMigrationCoordinator(vaultPassphrase);
+        var scanDirs = new List<string>
+        {
+            ResolveBackupDirectoryFor(InnvtBackupProvider.LocalOnly),
+            ResolveActiveBackupDirectory(),
+        };
+        return await coordinator.RecoverInterruptedMigrationAsync(scanDirs, cancellationToken).ConfigureAwait(false);
+    }
+
+    public (DateTimeOffset? LastBackupUtc, long? TotalSizeBytes) TryReadLatestBackupManifestMetadata()
+    {
+        try
+        {
+            var dir = ResolveActiveBackupDirectory();
+            var manifestPath = Path.Combine(dir, InnvtBackupArchiveManifest.FileName);
+            if (!File.Exists(manifestPath))
+                return (null, null);
+
+            var manifest = JsonSerializer.Deserialize<InnvtBackupArchiveManifest>(
+                File.ReadAllBytes(manifestPath),
+                ManifestReadOptions);
+            if (manifest is null)
+                return (null, null);
+
+            long total = 0;
+            foreach (var f in manifest.Files)
+                total += f.SizeBytes;
+            return (manifest.CreatedUtc, total > 0 ? total : null);
+        }
+        catch
+        {
+            return (null, null);
+        }
     }
 
     public string BackupDestinationSummary
@@ -205,16 +324,21 @@ public sealed class FoliumOnboardingCoordinator
         string stateDirectory,
         string? localBackupFallbackRoot = null,
         string currentAppVersion = FoliumOnboardingContent.CurrentAppVersion,
-        FoliumPqcBackupService? backupService = null)
+        FoliumPqcBackupService? backupService = null,
+        string? liveVaultDirectory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stateDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(currentAppVersion);
 
         _stateDirectory = Path.GetFullPath(stateDirectory);
         Directory.CreateDirectory(_stateDirectory);
-        _localBackupFallbackRoot = string.IsNullOrWhiteSpace(localBackupFallbackRoot)
-            ? Path.Combine(_stateDirectory, "LocalVault")
+        _workspaceRootDirectory = string.IsNullOrWhiteSpace(localBackupFallbackRoot)
+            ? Directory.GetParent(Path.TrimEndingDirectorySeparator(_stateDirectory))?.FullName ?? _stateDirectory
             : Path.GetFullPath(localBackupFallbackRoot);
+        _liveVaultDirectory = string.IsNullOrWhiteSpace(liveVaultDirectory)
+            ? Path.Combine(_workspaceRootDirectory, LiveVaultSubfolderName)
+            : Path.GetFullPath(liveVaultDirectory);
+        _localBackupFallbackRoot = Path.Combine(_workspaceRootDirectory, LocalBackupsSubfolderName);
         _currentAppVersion = currentAppVersion.Trim();
         _backupService = backupService ?? new FoliumPqcBackupService();
 
@@ -296,10 +420,6 @@ public sealed class FoliumOnboardingCoordinator
         return next;
     }
 
-    /// <summary>
-    /// Clears persisted onboarding state after an archive/fresh-start recovery reset
-    /// so startup routing evaluates cleanly as <see cref="FoliumStartupPhase.FirstRun"/>.
-    /// </summary>
     public InnvtContractOnboardingState ResetForFreshStart()
     {
         _gate.ResetForFreshStart();
@@ -312,13 +432,81 @@ public sealed class FoliumOnboardingCoordinator
     public string ResolveActiveBackupDirectory()
     {
         var state = CurrentState;
-        if (state.SelectedBackupProvider == InnvtContractBackupProvider.CustomFolder &&
-            !string.IsNullOrWhiteSpace(state.CustomBackupDirectory))
+        return ResolveBackupDirectoryFor(state.SelectedBackupProvider, state.CustomBackupDirectory);
+    }
+
+    public string ResolveBackupDirectoryFor(InnvtContractBackupProvider provider, string? customFolderPath = null)
+    {
+        if (provider == InnvtContractBackupProvider.CustomFolder &&
+            !string.IsNullOrWhiteSpace(customFolderPath))
         {
-            return Path.Combine(state.CustomBackupDirectory.Trim(), FoliumOnboardingContent.AppDisplayName, "Backups");
+            return Path.Combine(customFolderPath.Trim(), FoliumOnboardingContent.AppDisplayName, "Backups");
         }
 
         return Path.Combine(_localBackupFallbackRoot, FoliumOnboardingContent.AppDisplayName, "Backups");
+    }
+
+    public InnvtContractBackupDestinationMigrationCoordinator CreateBackupMigrationCoordinator(
+        string vaultPassphrase,
+        IInnvtContractBackupDestinationProbe? probe = null,
+        IInnvtContractBackupScheduledSyncPauseHandle? pauseHandle = null)
+    {
+        var adapter = new FoliumBackupSnapshotTransferAdapter(vaultPassphrase, _backupService.CryptoProvider);
+        var journalStore = new FileContractBackupMigrationJournalStore(_stateDirectory);
+        return new InnvtContractBackupDestinationMigrationCoordinator(adapter, journalStore, probe, pauseHandle);
+    }
+
+    public InnvtContractBackupMigrationRequest CreateBackupMigrationRequest(
+        string vaultPassphrase,
+        InnvtContractBackupProvider targetProvider,
+        string? targetCustomPath,
+        InnvtContractBackupCadence targetCadence,
+        InnvtContractBackupOldDestinationDisposition oldDisposition = InnvtContractBackupOldDestinationDisposition.RemoveAfterVerifiedCommit,
+        InnvtContractBackupTargetConflictResolution conflictResolution = InnvtContractBackupTargetConflictResolution.Prompt,
+        string? explicitTargetDirectory = null,
+        long? freeSpaceSafetyBufferBytes = null)
+    {
+        var state = CurrentState;
+        var sourceProvider = state.SelectedBackupProvider == InnvtContractBackupProvider.InnvtOneFuture
+            ? InnvtContractBackupProvider.LocalOnly
+            : state.SelectedBackupProvider;
+        var sourceDir = ResolveBackupDirectoryFor(sourceProvider, state.CustomBackupDirectory);
+        var targetDir = !string.IsNullOrWhiteSpace(explicitTargetDirectory)
+            ? Path.GetFullPath(explicitTargetDirectory)
+            : ResolveBackupDirectoryFor(targetProvider, targetCustomPath);
+
+        var effectiveDisposition = oldDisposition == InnvtContractBackupOldDestinationDisposition.RemoveAfterVerifiedCommit
+            && sourceProvider == InnvtContractBackupProvider.LocalOnly
+            && !Directory.Exists(sourceDir)
+            ? InnvtContractBackupOldDestinationDisposition.KeepOldCopy
+            : oldDisposition;
+
+        return new InnvtContractBackupMigrationRequest
+        {
+            AppId = FoliumOnboardingContent.ApplicationId,
+            AppVersion = _currentAppVersion,
+            DatabaseSchemaVersion = FoliumVaultStore.CurrentSchemaVersion,
+            KeyFingerprintSha256 = FoliumBackupSnapshotTransferAdapter.ComputeKeyFingerprintSha256(vaultPassphrase),
+            LiveVaultDirectory = _liveVaultDirectory,
+            Source = new InnvtContractBackupEndpoint(sourceProvider, sourceDir, state.BackupCadence, state.CustomBackupDirectory),
+            Target = new InnvtContractBackupEndpoint(targetProvider, targetDir, targetCadence, targetCustomPath),
+            OldDisposition = effectiveDisposition,
+            ConflictResolution = conflictResolution,
+            FreeSpaceSafetyBufferBytes = freeSpaceSafetyBufferBytes ?? InnvtContractBackupMigrationRequest.DefaultFreeSpaceSafetyBufferBytes,
+            CommitPreferenceAsync = (endpoint, _) =>
+            {
+                UpdateBackupPreference(endpoint.Provider, endpoint.CustomPath, endpoint.Cadence);
+                return Task.CompletedTask;
+            },
+        };
+    }
+
+    public async Task<InnvtContractBackupRecoveryReport> RecoverInterruptedBackupMigrationAsync(
+        string vaultPassphrase,
+        CancellationToken cancellationToken = default)
+    {
+        using var coordinator = CreateBackupMigrationCoordinator(vaultPassphrase);
+        return await coordinator.RecoverInterruptedMigrationAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public string BackupDestinationSummary =>
@@ -378,7 +566,11 @@ public sealed class FoliumOnboardingCoordinator
 
     public string StateDirectory => _stateDirectory;
 
-    public string WorkspaceRootDirectory => _localBackupFallbackRoot;
+    public string WorkspaceRootDirectory => _workspaceRootDirectory;
+
+    public string LiveVaultDirectory => _liveVaultDirectory;
+
+    public string LocalBackupRootDirectory => _localBackupFallbackRoot;
 
     public string CurrentAppVersion => _currentAppVersion;
 
@@ -389,8 +581,8 @@ public sealed class FoliumOnboardingCoordinator
         var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(baseDir))
             baseDir = Path.GetTempPath();
-        var stateDir = Path.Combine(baseDir, "Folium", "state");
-        var localVaultRoot = Path.Combine(baseDir, "Folium");
-        return new FoliumOnboardingCoordinator(stateDir, localVaultRoot, currentAppVersion);
+        var workspaceRoot = Path.Combine(baseDir, "Folium");
+        var stateDir = Path.Combine(workspaceRoot, "state");
+        return new FoliumOnboardingCoordinator(stateDir, workspaceRoot, currentAppVersion);
     }
 }

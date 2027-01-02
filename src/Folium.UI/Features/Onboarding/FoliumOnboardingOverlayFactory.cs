@@ -26,19 +26,17 @@ using Innvt.Framework.Contracts.Onboarding;
 namespace Folium.UI.Features.Onboarding;
 
 /// <summary>
-/// Builds cross-platform Wave 33/37 onboarding, What's New, startup recovery, backup preference,
-/// and Google-style Terms &amp; Privacy overlays for Folium with draggable top window chrome
-/// (<c>PART_WindowDragStrip</c>) and empty-backdrop <c>BeginMoveDrag</c> across macOS/Windows/Linux,
-/// using Framework shared controls in <c>LocalSource</c> builds and Apache-2.0 contracts in
-/// <c>OpenSource</c> builds.
+/// Builds cross-platform Wave 33/37/38/38.1 onboarding, What's New, startup recovery,
+/// live Settings backup destination switching (<see cref="InnvtBackupDestinationSettingsView"/> +
+/// <see cref="InnvtBackupMigrationSheet"/>), and Google-style Terms &amp; Privacy overlays for Folium
+/// using public Framework <c>InnvtOverlayDragHelper</c> in <c>LocalSource</c> builds and
+/// Apache-2.0 contracts in <c>OpenSource</c> builds.
 /// </summary>
 public static class FoliumOnboardingOverlayFactory
 {
-    private const double OverlayDragStripHeight = 44d;
-    private const double MacOsTrafficLightLeftInset = 78d;
-
-    private static async Task<string?> PickFolderFromControlAsync(Control anchor)
+    public static async Task<string?> PickFolderFromControlAsync(Control anchor)
     {
+        ArgumentNullException.ThrowIfNull(anchor);
         var topLevel = TopLevel.GetTopLevel(anchor);
         if (topLevel?.StorageProvider is not { CanPickFolder: true } provider)
         {
@@ -52,72 +50,6 @@ public static class FoliumOnboardingOverlayFactory
         }).ConfigureAwait(true);
 
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
-    }
-
-    private static Border CreateOverlayWindowDragStrip()
-    {
-#if !INNVT_FRAMEWORK_OPENSOURCE
-        var leftInset = OperatingSystem.IsMacOS() ? InnvtWindowChrome.MacOsTrafficLightLeftInset : 0d;
-#else
-        var leftInset = OperatingSystem.IsMacOS() ? MacOsTrafficLightLeftInset : 0d;
-#endif
-        var strip = new Border
-        {
-            Name = "PART_WindowDragStrip",
-            Height = OverlayDragStripHeight,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(leftInset, 0d, 0d, 0d),
-            Background = Brushes.Transparent,
-            IsHitTestVisible = true,
-            ZIndex = 3,
-        };
-        strip.PointerPressed += static (sender, e) =>
-        {
-            if (sender is Visual visual)
-            {
-                TryBeginMoveDrag(visual, e);
-            }
-        };
-        return strip;
-    }
-
-    private static void AttachEmptyBackdropDrag(Control backdrop)
-    {
-        backdrop.PointerPressed += static (sender, e) =>
-        {
-            if (sender is Visual visual && !IsFromInteractiveDescendant(e.Source as Visual))
-            {
-                TryBeginMoveDrag(visual, e);
-            }
-        };
-    }
-
-    private static void TryBeginMoveDrag(Visual visual, PointerPressedEventArgs e)
-    {
-        if (!e.GetCurrentPoint(visual).Properties.IsLeftButtonPressed)
-        {
-            return;
-        }
-
-        if (TopLevel.GetTopLevel(visual) is Window window)
-        {
-            e.Handled = true;
-            window.BeginMoveDrag(e);
-        }
-    }
-
-    private static bool IsFromInteractiveDescendant(Visual? source)
-    {
-        for (var current = source; current is not null; current = current.GetVisualParent())
-        {
-            if (current is Button or ToggleButton or TextBox or ScrollBar or Thumb or CheckBox or RadioButton or ComboBox)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static bool TryParseHttpUri(string? url, out Uri? uri)
@@ -252,8 +184,8 @@ public static class FoliumOnboardingOverlayFactory
 
         host.OnboardingCompleted += (_, args) => onCompleted(args);
 
-        // Return InnvtOnboardingFlowHost directly with zero outer wrapper so Framework Wave 37
-        // PART_WindowDragStrip and empty-backdrop BeginMoveDrag span the full window unobstructed.
+        // Return InnvtOnboardingFlowHost directly with zero outer wrapper so Framework Wave 38/38.1
+        // PART_WindowDragStrip, split Back footer, and empty-backdrop drag span the window unobstructed.
         return host;
     }
 
@@ -283,75 +215,174 @@ public static class FoliumOnboardingOverlayFactory
         return dialog;
     }
 
+    /// <summary>
+    /// Creates a live Wave 38 <see cref="InnvtBackupDestinationSettingsView"/> wired to Folium's
+    /// <see cref="FoliumOnboardingCoordinator"/>, native folder picker, instant encrypted backup,
+    /// and bulletproof transactional destination migration (<see cref="InnvtBackupMigrationSheet"/>).
+    /// </summary>
+    public static InnvtBackupDestinationSettingsView CreateBackupDestinationSettingsView(
+        FoliumOnboardingCoordinator coordinator,
+        string vaultPassphrase,
+        bool isSolid,
+        Func<Task<(DateTimeOffset CreatedUtc, long SizeBytes)>> runBackupNowAsync,
+        Action<InnvtBackupMigrationResult>? onMigrationCompleted = null,
+        bool isReducedMotion = false,
+        bool openPickerInitially = false)
+    {
+        ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentException.ThrowIfNullOrWhiteSpace(vaultPassphrase);
+        ArgumentNullException.ThrowIfNull(runBackupNowAsync);
+
+        var state = coordinator.CurrentState;
+        var activeProvider = state.BackupProvider == InnvtBackupProvider.InnvtOneFuture
+            ? InnvtBackupProvider.LocalOnly
+            : state.BackupProvider;
+        var (lastUtc, lastBytes) = coordinator.TryReadLatestBackupManifestMetadata();
+
+        var view = new InnvtBackupDestinationSettingsView
+        {
+            Name = "FoliumBackupDestinationSettingsView",
+            ActiveProvider = activeProvider,
+            ActiveDirectoryPath = coordinator.ResolveActiveBackupDirectory(),
+            ActiveCadence = state.BackupCadence,
+            PendingProvider = activeProvider,
+            PendingCustomFolderPath = state.BackupCustomPath,
+            PendingCadence = state.BackupCadence,
+            LastBackupUtc = lastUtc,
+            LastBackupSizeBytes = lastBytes,
+            DetectedLocations = coordinator.DetectBackupLocations(),
+            IsDestinationPickerOpen = openPickerInitially,
+            IsSolid = isSolid,
+            IsReducedMotion = isReducedMotion,
+        };
+
+        view.BrowseFolderCommand = new AsyncRelayCommand(async () =>
+        {
+            var picked = await PickFolderFromControlAsync(view).ConfigureAwait(true);
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                view.PendingProvider = InnvtBackupProvider.CustomFolder;
+                view.PendingCustomFolderPath = picked;
+            }
+        });
+
+        view.BackupNowRequested += async (_, _) =>
+        {
+            try
+            {
+                var (createdUtc, sizeBytes) = await runBackupNowAsync().ConfigureAwait(true);
+                view.LastBackupUtc = createdUtc;
+                view.LastBackupSizeBytes = sizeBytes;
+                view.ActiveDirectoryPath = coordinator.ResolveActiveBackupDirectory();
+                view.StatusResult = new InnvtBackupMigrationResult
+                {
+                    Status = InnvtBackupMigrationStatus.Succeeded,
+                    Message = $"Encrypted CNSA 2.0 + SQLCipher backup verified ({sizeBytes:N0} B).",
+                    ActiveEndpoint = new InnvtBackupEndpoint(
+                        view.ActiveProvider,
+                        view.ActiveDirectoryPath ?? coordinator.ResolveActiveBackupDirectory(),
+                        view.ActiveCadence),
+                };
+            }
+            catch (Exception ex)
+            {
+                view.StatusResult = new InnvtBackupMigrationResult
+                {
+                    Status = InnvtBackupMigrationStatus.Failed,
+                    Message = $"Could not complete backup: {ex.Message}",
+                };
+            }
+        };
+
+        view.DestinationChangeRequested += async (_, args) =>
+        {
+            if (args.TargetProvider == InnvtBackupProvider.CustomFolder
+                && string.IsNullOrWhiteSpace(args.CustomFolderPath))
+            {
+                view.StatusResult = new InnvtBackupMigrationResult
+                {
+                    Status = InnvtBackupMigrationStatus.DestinationUnavailable,
+                    Message = "Choose or enter a backup folder path before switching.",
+                };
+                return;
+            }
+
+            using var migrationCoordinator = coordinator.CreateBackupMigrationCoordinator(vaultPassphrase);
+            var request = coordinator.CreateBackupMigrationRequest(
+                vaultPassphrase: vaultPassphrase,
+                targetProvider: args.TargetProvider,
+                targetCustomPath: args.CustomFolderPath,
+                targetCadence: args.Cadence,
+                oldDisposition: args.OldDisposition);
+
+            var result = await view.RunMigrationAsync(migrationCoordinator, request).ConfigureAwait(true);
+            if (result.Status != InnvtBackupMigrationStatus.TargetBackupConflict)
+            {
+                onMigrationCompleted?.Invoke(result);
+            }
+        };
+
+        return view;
+    }
+
     public static Control BuildBackupPreferencesSheet(
         FoliumOnboardingCoordinator coordinator,
+        string vaultPassphrase,
         bool isSolid,
-        Action onSaved,
+        Func<Task<(DateTimeOffset CreatedUtc, long SizeBytes)>> runBackupNowAsync,
+        Action<InnvtBackupMigrationResult> onSaved,
         Action onCancelled,
         bool isReducedMotion = false)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentException.ThrowIfNullOrWhiteSpace(vaultPassphrase);
+        ArgumentNullException.ThrowIfNull(runBackupNowAsync);
         ArgumentNullException.ThrowIfNull(onSaved);
         ArgumentNullException.ThrowIfNull(onCancelled);
 
-        var state = coordinator.CurrentState;
-        var step = new InnvtBackupPreferenceStep
-        {
-            Name = "FoliumSettingsBackupStep",
-            DetectedLocations = coordinator.DetectBackupLocations(),
-            SelectedProvider = state.BackupProvider == InnvtBackupProvider.InnvtOneFuture
-                ? InnvtBackupProvider.LocalOnly
-                : state.BackupProvider,
-            CustomFolderPath = state.BackupCustomPath,
-            SelectedCadence = state.BackupCadence,
-            ShowBackButton = false,
-            ContinueButtonText = "Save Backup Destination",
-            SetupLaterButtonText = "Cancel",
-            IsReducedMotion = isReducedMotion,
-        };
-
-        var errorText = new TextBlock
-        {
-            Name = "PART_FoliumSettingsBackupError",
-            TextWrapping = TextWrapping.Wrap,
-            IsVisible = false,
-            Foreground = new SolidColorBrush(Color.Parse("#FB7185")),
-        };
-
-        step.BrowseFolderCommand = new AsyncRelayCommand(async () =>
-        {
-            var picked = await PickFolderFromControlAsync(step).ConfigureAwait(true);
-            if (!string.IsNullOrWhiteSpace(picked))
+        var settingsView = CreateBackupDestinationSettingsView(
+            coordinator,
+            vaultPassphrase,
+            isSolid,
+            runBackupNowAsync,
+            onMigrationCompleted: result =>
             {
-                step.SelectedProvider = InnvtBackupProvider.CustomFolder;
-                step.CustomFolderPath = picked;
-                errorText.IsVisible = false;
-            }
-        });
+                if (result.IsSuccess)
+                {
+                    onSaved(result);
+                }
+            },
+            isReducedMotion: isReducedMotion,
+            openPickerInitially: true);
 
-        step.ContinueRequested += (_, _) =>
+        var closeBtn = new Button
         {
-            if (step.SelectedProvider == InnvtBackupProvider.CustomFolder &&
-                string.IsNullOrWhiteSpace(step.CustomFolderPath))
-            {
-                errorText.Text = "Please choose or enter a backup folder path before saving.";
-                errorText.IsVisible = true;
-                return;
-            }
-
-            errorText.IsVisible = false;
-            coordinator.UpdateBackupPreference(step.SelectedProvider, step.CustomFolderPath, step.SelectedCadence);
-            onSaved();
+            Name = "PART_CloseFoliumBackupSheetButton",
+            Content = "Done",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            MinHeight = 40,
+            Padding = new Thickness(20, 8),
         };
-
-        step.SetupLaterRequested += (_, _) => onCancelled();
+        closeBtn.Classes.Add("secondary");
+        closeBtn.Click += (_, _) => onCancelled();
 
         return CreateDraggableModalOverlay(
             isSolid,
             new StackPanel
             {
-                Spacing = 10,
-                Children = { step, errorText },
+                Spacing = 12,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "Encrypted Backup Destination & Live Migration",
+                        FontSize = 20,
+                        FontWeight = FontWeight.SemiBold,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    settingsView,
+                    closeBtn,
+                },
             });
     }
 
@@ -627,7 +658,9 @@ public static class FoliumOnboardingOverlayFactory
             Background = new SolidColorBrush(Color.FromArgb(156, 7, 14, 14)),
             ZIndex = 0,
         };
-        var dragStrip = CreateOverlayWindowDragStrip();
+        var dragStrip = InnvtOverlayDragHelper.CreateWindowDragStrip();
+        dragStrip.ZIndex = 3;
+
         var surface = new GlassSurface
         {
             Name = "PART_SettingsModalSurface",
@@ -655,8 +688,8 @@ public static class FoliumOnboardingOverlayFactory
             },
         };
 
-        AttachEmptyBackdropDrag(scrim);
-        AttachEmptyBackdropDrag(scroller);
+        InnvtOverlayDragHelper.AttachBackdropWindowDrag(scrim);
+        InnvtOverlayDragHelper.AttachBackdropWindowDrag(scroller);
 
         var root = new Grid
         {
@@ -672,6 +705,9 @@ public static class FoliumOnboardingOverlayFactory
         return root;
     }
 #else
+    private const double OpenSourceDragStripHeight = 44d;
+    private const double OpenSourceMacOsTrafficLightLeftInset = 78d;
+
     private static Grid WrapOpenSourceDraggableOverlay(string rootName, Control body)
     {
         var backdrop = new Border
@@ -680,7 +716,26 @@ public static class FoliumOnboardingOverlayFactory
             Background = Brushes.Transparent,
             ZIndex = 0,
         };
-        var dragStrip = CreateOverlayWindowDragStrip();
+        var dragStrip = new Border
+        {
+            Name = "PART_WindowDragStrip",
+            Height = OpenSourceDragStripHeight,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(OperatingSystem.IsMacOS() ? OpenSourceMacOsTrafficLightLeftInset : 0d, 0d, 0d, 0d),
+            Background = Brushes.Transparent,
+            IsHitTestVisible = true,
+            ZIndex = 3,
+        };
+        dragStrip.PointerPressed += static (sender, e) =>
+        {
+            if (!e.Handled && sender is Visual v && e.GetCurrentPoint(v).Properties.IsLeftButtonPressed && TopLevel.GetTopLevel(v) is Window w)
+            {
+                e.Handled = true;
+                w.BeginMoveDrag(e);
+            }
+        };
+
         var scroller = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -692,8 +747,6 @@ public static class FoliumOnboardingOverlayFactory
                 Children = { body },
             },
         };
-        AttachEmptyBackdropDrag(backdrop);
-        AttachEmptyBackdropDrag(scroller);
         return new Grid
         {
             Name = rootName,
@@ -822,7 +875,9 @@ public static class FoliumOnboardingOverlayFactory
 
     public static Control BuildBackupPreferencesSheet(
         FoliumOnboardingCoordinator coordinator,
+        string vaultPassphrase,
         bool isSolid,
+        Func<Task<(DateTimeOffset CreatedUtc, long SizeBytes)>> runBackupNowAsync,
         Action onSaved,
         Action onCancelled,
         bool isReducedMotion = false)

@@ -9,7 +9,6 @@
       <!-- Sovereign Identity Hero Card (D01 / D02 / M01) -->
       <Border Classes="folium-card">
         <StackPanel Spacing="10">
-          <!-- Subtle Sovereign Teal + Platinum Top Ledger Hairline -->
           <Grid ColumnDefinitions="3*,2*" Height="2.5">
             <Border Background="{DynamicResource InnvtAccentBrush}" CornerRadius="2,0,0,2" />
             <Border Grid.Column="1" Background="{DynamicResource InnvtBrandSecondaryBrush}" Opacity="0.55" CornerRadius="0,2,2,0" />
@@ -17,7 +16,7 @@
 
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <StackPanel Spacing="4">
-              <TextBlock Text="SELF-SOVEREIGN GLOBAL ID · ED25519 HARDWARE CUSTODY · 100% OFFLINE VERIFIABLE"
+              <TextBlock Text="SELF-SOVEREIGN GLOBAL ID · ED25519 HARDWARE CUSTODY · LOCAL-FIRST VERIFIABLE"
                          FontSize="10.5" FontWeight="SemiBold"
                          Foreground="{DynamicResource InnvtBrandAccentTextBrush}"
                          TextWrapping="Wrap" />
@@ -63,7 +62,7 @@
 
       <!-- Desktop Split Body: Multi-Tier Proof Ledger + MemKernel U > T > A Isolation -->
       <Grid ColumnDefinitions="2*,*" ColumnSpacing="14" IsVisible="{Binding !IsCompactViewport}">
-        <!-- Left: Multi-Tier Genuine Portfolio Proof Ledger (clickable + keyboard focusable) -->
+        <!-- Left: Dynamic Multi-Tier Genuine Portfolio Proof Ledger -->
         <Border Classes="folium-card">
           <StackPanel Spacing="12">
             <Grid ColumnDefinitions="*,Auto">
@@ -74,105 +73,49 @@
               </Border>
             </Grid>
 
-            <!-- Tier 1 [T]: IIT Madras Degree VC 2.0 + DigiLocker Bridge -->
-            <Button Classes="folium-card-button"
-                    Command="{Binding InspectCredentialByIdCommand}"
-                    CommandParameter="vc-iitm-btech-2026"
-                    AutomationProperties.Name="Inspect Verified Issuer Degree: B.Tech CSE IIT Madras">
-              <Border Classes="folium-card-verified">
-                <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
-                    <Border Classes="folium-chip-teal">
-                      <TextBlock Text="VERIFIED ISSUER · [T]" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
-                    </Border>
-                    <Border Grid.Column="1" Classes="folium-chip-platinum">
-                      <TextBlock Text="W3C VC 2.0 · DIGILOCKER" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumPlatinumTextBrush}" />
-                    </Border>
-                    <TextBlock Grid.Column="2" Text="Ed25519 PASS · Bitstring ACTIVE" HorizontalAlignment="Right" VerticalAlignment="Center"
-                               FontSize="10.5" Foreground="{DynamicResource FoliumMutedTextBrush}" />
-                  </Grid>
-                  <TextBlock Text="B.Tech in Computer Science &amp; Engineering · First Class with Distinction" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                  <TextBlock Text="IIT Madras Registrar · SHA-256 PDF anchor verified offline · Roll No. &amp; Aadhaar excluded by [U]."
-                             FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-                </StackPanel>
-              </Border>
-            </Button>
+            <!-- Clean Empty Production State (Zero pre-seeded fake personas or sample credentials!) -->
+            <Border Classes="folium-card-compact" IsVisible="{Binding !HasCredentials}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Your Genuine Portfolio is ready" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock Text="Import a cryptographically signed W3C VC 2.0, OpenBadges 3.0, DigiLocker, or Godha credential — or scan a local document draft — to begin building your verified proof ledger."
+                           FontSize="12.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+                <WrapPanel Orientation="Horizontal" Margin="0,4,0,0">
+                  <Button Classes="primary compact" Content="Open Enterprise Verification Desk" Margin="0,0,8,4"
+                          Command="{Binding OpenEnterpriseDeskCommand}"
+                          AutomationProperties.Name="Open Enterprise Verification Desk" />
+                  <Button Classes="subtle compact" Content="Configure Key Vault &amp; Backups" Margin="0,0,0,4"
+                          Command="{Binding OpenSettingsCommand}"
+                          AutomationProperties.Name="Configure Key Vault and Encrypted Backups" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
 
-            <!-- Tier 1 [T]: Godha Championship Proof Bridge -->
-            <Button Classes="folium-card-button"
-                    Command="{Binding InspectCredentialByIdCommand}"
-                    CommandParameter="vc-godha-rifle-2026"
-                    AutomationProperties.Name="Inspect Verified Godha Championship Scorecard: 1st Place 10m Air Rifle">
-              <Border Classes="folium-card-verified">
-                <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
-                    <Border Classes="folium-chip-teal">
-                      <TextBlock Text="VERIFIED ISSUER · [T]" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
+            <!-- Dynamic Credential List (bound strictly to real vault/loaded credentials) -->
+            <ItemsControl ItemsSource="{Binding PortfolioCredentials}" IsVisible="{Binding HasCredentials}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Classes="folium-card-button"
+                          Margin="0,0,0,10"
+                          Command="{Binding DataContext.InspectCredentialByIdCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                          CommandParameter="{Binding CredentialId}"
+                          AutomationProperties.Name="{Binding Title}">
+                    <Border Classes="folium-card-compact">
+                      <StackPanel Spacing="6">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                          <Border Classes="folium-chip-teal">
+                            <TextBlock Text="{Binding ProofTier}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
+                          </Border>
+                          <TextBlock Grid.Column="1" Text="{Binding IssuerName}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                     FontSize="10.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+                        </Grid>
+                        <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+                      </StackPanel>
                     </Border>
-                    <Border Grid.Column="1" Classes="folium-chip-platinum">
-                      <TextBlock Text="GODHA CHAMPIONSHIP" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumPlatinumTextBrush}" />
-                    </Border>
-                    <TextBlock Grid.Column="2" Text="Federation Ed25519 PASS" HorizontalAlignment="Right" VerticalAlignment="Center"
-                               FontSize="10.5" Foreground="{DynamicResource FoliumMutedTextBrush}" />
-                  </Grid>
-                  <TextBlock Text="1st Place · 10m Air Rifle Junior State Championship (Score 628.4)" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                  <TextBlock Text="Kerala State Rifle Association · Signed W3C VC 2.0 imported directly from Godha · Offline QR ready."
-                             FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-                </StackPanel>
-              </Border>
-            </Button>
-
-            <!-- Tier 2: Peer Co-Signed Artifact -->
-            <Button Classes="folium-card-button"
-                    Command="{Binding InspectCredentialByIdCommand}"
-                    CommandParameter="vc-peer-raft-capstone-2026"
-                    AutomationProperties.Name="Inspect Peer Co-Signed Artifact: Lock-Free Raft Consensus Storage Engine">
-              <Border Classes="folium-card-peer">
-                <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
-                    <Border Classes="folium-chip-peer">
-                      <TextBlock Text="PEER CO-SIGNED" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumPeerBrush}" />
-                    </Border>
-                    <Border Grid.Column="1" Classes="folium-chip-platinum">
-                      <TextBlock Text="SHA-256 WORK ARTIFACT" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumPlatinumTextBrush}" />
-                    </Border>
-                    <TextBlock Grid.Column="2" Text="Co-signed Dr. R. Menon" HorizontalAlignment="Right" VerticalAlignment="Center"
-                               FontSize="10.5" Foreground="{DynamicResource FoliumMutedTextBrush}" />
-                  </Grid>
-                  <TextBlock Text="Lock-Free Raft Consensus Storage Engine · Open-Source Capstone Artifact" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                  <TextBlock Text="Git commit 7f3d9a1 SHA-256 match PASS · Visually distinct from institutional Issuer [T] seal."
-                             FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-                </StackPanel>
-              </Border>
-            </Button>
-
-            <!-- Tier 3 [A]: Self-Declared Draft (Dashed hairline + explicit Unverified label, NEVER verified badge!) -->
-            <Button Classes="folium-card-button"
-                    Command="{Binding InspectCredentialByIdCommand}"
-                    CommandParameter="draft-ocr-embedded-rust-2026"
-                    AutomationProperties.Name="Inspect Self-Declared Unverified OCR Draft: Embedded Rust Firmware Workshop">
-              <Grid>
-                <Border Classes="folium-card-draft">
-                  <StackPanel Spacing="6">
-                    <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
-                      <Border Classes="folium-chip-draft">
-                        <TextBlock Text="SELF-DECLARED · UNVERIFIED" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumDraftBrush}" />
-                      </Border>
-                      <Border Grid.Column="1" Classes="folium-chip-platinum">
-                        <TextBlock Text="[A] LOCAL OCR DRAFT" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumPlatinumTextBrush}" />
-                      </Border>
-                      <TextBlock Grid.Column="2" Text="No Issuer Signature Yet" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                 FontSize="10.5" Foreground="{DynamicResource FoliumDraftBrush}" />
-                    </Grid>
-                    <TextBlock Text="Embedded Rust Firmware Workshop Certificate (Scanned via Ava Core OCR)" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Text="Strictly quarantined in MemKernel [A] — zero Teal verification badge shown until an issuer cryptographically signs."
-                               FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-                  </StackPanel>
-                </Border>
-                <Rectangle Stroke="{DynamicResource FoliumDraftBrush}" StrokeThickness="1.2" StrokeDashArray="4,3"
-                           RadiusX="12" RadiusY="12" IsHitTestVisible="False" Opacity="0.85" />
-              </Grid>
-            </Button>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </StackPanel>
         </Border>
 
@@ -198,8 +141,8 @@
                 <Border Classes="folium-chip-teal" HorizontalAlignment="Left">
                   <TextBlock Text="[T] CRYPTOGRAPHIC PROOF RING" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
                 </Border>
-                <TextBlock Text="Ed25519 + SHA-256 Verified" FontSize="13.5" FontWeight="SemiBold" />
-                <TextBlock Text="W3C VC 2.0 &amp; Godha proofs immutable to [A]." FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+                <TextBlock Text="Ed25519 + ML-DSA-87 + SHA-256" FontSize="13.5" FontWeight="SemiBold" />
+                <TextBlock Text="W3C VC 2.0 &amp; issuer proofs stay immutable to [A]." FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
 
@@ -209,7 +152,7 @@
                   <Border Classes="folium-chip-draft" HorizontalAlignment="Left">
                     <TextBlock Text="[A] QUARANTINED DRAFTS" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource FoliumDraftBrush}" />
                   </Border>
-                  <TextBlock Text="Local OCR Draft Isolated" FontSize="13.5" FontWeight="SemiBold" />
+                  <TextBlock Text="Local Drafts Strictly Isolated" FontSize="13.5" FontWeight="SemiBold" />
                   <TextBlock Text="Dashed boundary · Zero false Teal badges." FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
                 </StackPanel>
               </Border>
@@ -226,69 +169,35 @@
 
       <!-- Mobile Compact Stack (< 680px — M01 VisionOS Ornament layout) -->
       <StackPanel Spacing="10" IsVisible="{Binding IsCompactViewport}">
-        <Button Classes="folium-card-button"
-                Command="{Binding InspectCredentialByIdCommand}"
-                CommandParameter="vc-iitm-btech-2026"
-                AutomationProperties.Name="Inspect Verified B.Tech CSE Degree">
-          <Border Classes="folium-card-verified">
-            <StackPanel Spacing="4">
-              <Border Classes="folium-chip-teal" HorizontalAlignment="Left">
-                <TextBlock Text="VERIFIED ISSUER · [T]" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
-              </Border>
-              <TextBlock Text="B.Tech CSE · IIT Madras Registrar" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-              <TextBlock Text="Ed25519 PASS · DigiLocker Bridge · Marks Hidden" FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-            </StackPanel>
-          </Border>
-        </Button>
+        <Border Classes="folium-card-compact" IsVisible="{Binding !HasCredentials}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Your Genuine Portfolio is ready" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Text="Import a signed W3C VC 2.0 or OpenBadges 3.0 credential to build your verified proof ledger."
+                       FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
 
-        <Button Classes="folium-card-button"
-                Command="{Binding InspectCredentialByIdCommand}"
-                CommandParameter="vc-godha-rifle-2026"
-                AutomationProperties.Name="Inspect Verified Godha 10m Air Rifle Scorecard">
-          <Border Classes="folium-card-verified">
-            <StackPanel Spacing="4">
-              <Border Classes="folium-chip-teal" HorizontalAlignment="Left">
-                <TextBlock Text="VERIFIED ISSUER · [T]" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
-              </Border>
-              <TextBlock Text="1st Place · 10m Air Rifle (628.4)" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-              <TextBlock Text="Godha Kerala Federation · Bitstring ACTIVE" FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-            </StackPanel>
-          </Border>
-        </Button>
-
-        <Button Classes="folium-card-button"
-                Command="{Binding InspectCredentialByIdCommand}"
-                CommandParameter="vc-peer-raft-capstone-2026"
-                AutomationProperties.Name="Inspect Peer Co-Signed Raft Consensus Artifact">
-          <Border Classes="folium-card-peer">
-            <StackPanel Spacing="4">
-              <Border Classes="folium-chip-peer" HorizontalAlignment="Left">
-                <TextBlock Text="PEER CO-SIGNED" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource FoliumPeerBrush}" />
-              </Border>
-              <TextBlock Text="Raft Consensus Storage Engine" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-              <TextBlock Text="Co-signed Dr. R. Menon · Git SHA-256 Match" FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-            </StackPanel>
-          </Border>
-        </Button>
-
-        <Button Classes="folium-card-button"
-                Command="{Binding InspectCredentialByIdCommand}"
-                CommandParameter="draft-ocr-embedded-rust-2026"
-                AutomationProperties.Name="Inspect Self-Declared OCR Draft">
-          <Grid>
-            <Border Classes="folium-card-draft">
-              <StackPanel Spacing="4">
-                <Border Classes="folium-chip-draft" HorizontalAlignment="Left">
-                  <TextBlock Text="SELF-DECLARED · UNVERIFIED [A]" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource FoliumDraftBrush}" />
+        <ItemsControl ItemsSource="{Binding PortfolioCredentials}" IsVisible="{Binding HasCredentials}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Button Classes="folium-card-button"
+                      Margin="0,0,0,8"
+                      Command="{Binding DataContext.InspectCredentialByIdCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      CommandParameter="{Binding CredentialId}"
+                      AutomationProperties.Name="{Binding Title}">
+                <Border Classes="folium-card-compact">
+                  <StackPanel Spacing="4">
+                    <Border Classes="folium-chip-teal" HorizontalAlignment="Left">
+                      <TextBlock Text="{Binding ProofTier}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
+                    </Border>
+                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding IssuerName}" FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
                 </Border>
-                <TextBlock Text="Embedded Rust Workshop (OCR Draft)" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                <TextBlock Text="Dashed boundary · Tap to Request Issuer Proof" FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-              </StackPanel>
-            </Border>
-            <Rectangle Stroke="{DynamicResource FoliumDraftBrush}" StrokeThickness="1.2" StrokeDashArray="4,3"
-                       RadiusX="12" RadiusY="12" IsHitTestVisible="False" Opacity="0.85" />
-          </Grid>
-        </Button>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
       </StackPanel>
 
     </StackPanel>

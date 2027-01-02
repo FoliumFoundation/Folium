@@ -12,7 +12,13 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        InnvtWindowChrome.ApplyForMaterial(this, isSolid: false);
+        InnvtWindowChrome.ApplyDesktopWindowDefaults(
+            this,
+            defaultWidth: 1280d,
+            defaultHeight: 800d,
+            minWidth: 380d,
+            minHeight: 480d,
+            allowTransparency: true);
     }
 
     public MainWindow(FoliumShellViewModel viewModel) : this()

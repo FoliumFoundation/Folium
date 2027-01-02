@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Folium / Innvt contributors.
 
+using System.Collections.Immutable;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Folium.Core.Crypto;
 using Folium.Core.Domain;
+using Folium.Core.Services;
+using Folium.Core.Tests.Fixtures;
 using Folium.Desktop;
 using Folium.Infrastructure.Onboarding;
 using Folium.Infrastructure.Storage;
@@ -24,6 +29,7 @@ using Innvt.Framework.Avalonia.Controls;
 using Innvt.Framework.Avalonia.Controls.Onboarding;
 using Innvt.Framework.Avalonia.Presentation;
 using Innvt.Framework.Core.Lifecycle;
+using Innvt.Framework.Core.Onboarding;
 using SkiaSharp;
 
 namespace Folium.UI.Tests;
@@ -60,6 +66,106 @@ public sealed class FoliumSpatialShellTests
         Assert.True(uniqueColors.Count >= 12, $"{label} rendered too few distinct colors ({uniqueColors.Count}); expected rich Sovereign Teal Glass UI.");
     }
 
+    private static void PopulateTestFixtureIntoViewModel(FoliumShellViewModel vm)
+    {
+        var engine = new FoliumCredentialEngine();
+        var fixture = FoliumSampleWorkspaceFixture.CreateDeterministic(engine);
+        vm.LoadWorkspaceData(
+            holderProfile: fixture.HolderProfile,
+            holderKeys: fixture.HolderKeys,
+            credentials: fixture.HolderCredentials,
+            trustedPeers: fixture.TrustedPeers,
+            enterpriseAudit: fixture.SampleEnterpriseAudit,
+            artifactBytesByCredentialId: new Dictionary<string, byte[]>
+            {
+                ["vc-iitm-btech-2026"] = fixture.DegreePdfBytes,
+            },
+            statusListsById: new Dictionary<string, BitstringStatusListV1>
+            {
+                [fixture.UniversityStatusList.StatusListId] = fixture.UniversityStatusList,
+                [fixture.GodhaStatusList.StatusListId] = fixture.GodhaStatusList,
+            },
+            presentationAudienceKeys: fixture.EnterpriseOrgKeys);
+
+        const string pskDidWeb = "did:web:puliyanmakkalshotokankarate.org";
+        const string pskStatusUrl = "https://puliyanmakkalshotokankarate.org/status/belts-2026.json";
+        var chiefKeys = Ed25519Pure.FromCompositeSeeds(
+            Ed25519Pure.DeriveTestOrDemoFixtureSeed32("psk-ui-ed25519", "chief-instructor-2026"),
+            Ed25519Pure.DeriveTestOrDemoFixtureSeed32("psk-ui-mldsa87", "chief-instructor-2026"));
+        var senseiKeys = Ed25519Pure.FromCompositeSeeds(
+            Ed25519Pure.DeriveTestOrDemoFixtureSeed32("psk-ui-ed25519", "branch-sensei-2026"),
+            Ed25519Pure.DeriveTestOrDemoFixtureSeed32("psk-ui-mldsa87", "branch-sensei-2026"));
+        var statusKeys = Ed25519Pure.FromCompositeSeeds(
+            Ed25519Pure.DeriveTestOrDemoFixtureSeed32("psk-ui-ed25519", "bitstring-status-2026"),
+            Ed25519Pure.DeriveTestOrDemoFixtureSeed32("psk-ui-mldsa87", "bitstring-status-2026"));
+        var statusEdKeys = new Ed25519Pure.Ed25519KeyPair(statusKeys.Ed25519Seed32, statusKeys.Ed25519PublicKey32, statusKeys.DidKey);
+        var minorHolder = Ed25519Pure.FromSeed(Ed25519Pure.DeriveTestOrDemoFixtureSeed32("psk-ui-ed25519", "minor-student-holder-2026"));
+        var syllabusSha = Ed25519Pure.ComputeSha256Hex("shotokan-karate-kyu-dan-v1:puliyanmakkal-shotokan");
+        var ledgerSha = Ed25519Pure.ComputeSha256Hex("godha-append-only-ledger-tip-2026-0042");
+
+        var pinnedDidWeb = new GodhaDidWebKeyDocument(
+            DidWeb: pskDidWeb,
+            VerificationMethodPublicKeys: ImmutableDictionary<string, byte[]>.Empty
+                .Add($"{pskDidWeb}#chief-instructor-1", chiefKeys.Ed25519PublicKey32)
+                .Add($"{pskDidWeb}#branch-sensei-1", senseiKeys.Ed25519PublicKey32),
+            StatusListPublicKey: statusKeys.Ed25519PublicKey32,
+            VerificationMethodMlDsa87PublicKeys: ImmutableDictionary<string, byte[]>.Empty
+                .Add($"{pskDidWeb}#chief-instructor-1", chiefKeys.MlDsa87PublicKey2592)
+                .Add($"{pskDidWeb}#branch-sensei-1", senseiKeys.MlDsa87PublicKey2592),
+            StatusListMlDsa87PublicKey: statusKeys.MlDsa87PublicKey2592);
+
+        var activeList = GodhaConnectShotokanVerifier.CreateSignedDidWebBitstringStatusList(pskStatusUrl, pskDidWeb, statusEdKeys, bitLength: 16384);
+        var revokedList = GodhaConnectShotokanVerifier.RevokeIndexInDidWebStatusList(activeList, statusEdKeys, 42);
+
+        var minorCred = GodhaConnectShotokanVerifier.MintDualKeyCompositeShotokanBeltCredential(
+            credentialId: "urn:godha:vc:psk:2026:0042",
+            certificateCode: "PSK-KYU3-2026-0042",
+            tenantSlug: "puliyanmakkal-shotokan",
+            issuerDidWeb: pskDidWeb,
+            issuerName: "Puliyanmakkal Shotokan Karate Association",
+            holderDid: minorHolder.DidKey,
+            holderFullName: "Arjun Krishnan",
+            isMinor: true,
+            hasRevocableGuardianConsent: false,
+            requestedDisplayMode: GodhaPublicDisplayNameMode.InitialsOnly,
+            rankOrAwardTitle: "3rd Kyu Brown Belt (Sankyu)",
+            branchName: "Kochi Main Dojo",
+            syllabusPackSha256: syllabusSha,
+            ledgerRootSha256: ledgerSha,
+            examinerSigners:
+            [
+                ("ChiefInstructor", "Shihan K. Puliyanmakkal", "chief-instructor-1", chiefKeys),
+                ("BranchSensei", "Sensei R. Nair", "branch-sensei-1", senseiKeys),
+            ],
+            bitstringStatusListId: pskStatusUrl,
+            bitstringStatusListIndex: 42);
+
+        var consentedCred = GodhaConnectShotokanVerifier.MintDualKeyCompositeShotokanBeltCredential(
+            credentialId: "urn:godha:vc:psk:2026:0042-consent",
+            certificateCode: "PSK-KYU3-2026-0042",
+            tenantSlug: "puliyanmakkal-shotokan",
+            issuerDidWeb: pskDidWeb,
+            issuerName: "Puliyanmakkal Shotokan Karate Association",
+            holderDid: minorHolder.DidKey,
+            holderFullName: "Arjun Krishnan",
+            isMinor: true,
+            hasRevocableGuardianConsent: true,
+            requestedDisplayMode: GodhaPublicDisplayNameMode.FullNameWithGuardianConsent,
+            rankOrAwardTitle: "3rd Kyu Brown Belt (Sankyu)",
+            branchName: "Kochi Main Dojo",
+            syllabusPackSha256: syllabusSha,
+            ledgerRootSha256: ledgerSha,
+            examinerSigners:
+            [
+                ("ChiefInstructor", "Shihan K. Puliyanmakkal", "chief-instructor-1", chiefKeys),
+                ("BranchSensei", "Sensei R. Nair", "branch-sensei-1", senseiKeys),
+            ],
+            bitstringStatusListId: pskStatusUrl,
+            bitstringStatusListIndex: 42);
+
+        vm.LoadDualKeyVerificationWorkbench(minorCred, consentedCred, pinnedDidWeb, activeList, revokedList);
+    }
+
     [Fact]
     public async Task Desktop_Dark_Light_Inspector_Enterprise_Share_Vault_Mobile_And_RTL_Urdu_Render_Retina2x()
     {
@@ -70,7 +176,27 @@ public sealed class FoliumSpatialShellTests
             HeadlessAvaloniaHarness.RunOnUiThread(() =>
             {
                 vm = new FoliumShellViewModel();
+                // Verify Zero-Sample-Workspace Rule: fresh production ViewModel starts cleanly empty with real did:key
+                Assert.Equal("Your Global ID", vm.HolderProfile.DisplayName);
+                Assert.StartsWith("did:key:z6Mk", vm.HolderProfile.DidUri, StringComparison.Ordinal);
+                Assert.Empty(vm.PortfolioCredentials);
+                Assert.Empty(vm.TrustedPeers);
+                Assert.Empty(vm.EnterpriseCandidates);
+                Assert.False(vm.HasCredentials);
+                Assert.False(vm.HasSelectedCredential);
+
                 var view = new MainShellView { DataContext = vm };
+
+                // 0. Clean Empty Production Start — Desktop Dark Portfolio Home
+                using (var emptyBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    view, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "00-desktop-empty-production-start-dark-2x.png")))
+                {
+                    Assert.Equal(2560, emptyBmp.Width);
+                    AssertNonBlankVisual(emptyBmp, "Clean Empty Production Start");
+                }
+
+                // Populate test-only cryptographic fixture to exercise populated multi-tier visual renders
+                PopulateTestFixtureIntoViewModel(vm);
 
                 // 1. Desktop Dark — Individual Genuine Portfolio Home (D01)
                 using (var darkBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
@@ -177,6 +303,8 @@ public sealed class FoliumSpatialShellTests
             HeadlessAvaloniaHarness.RunOnUiThread(() =>
             {
                 vm = new FoliumShellViewModel();
+                Assert.Empty(vm.PortfolioCredentials);
+                PopulateTestFixtureIntoViewModel(vm);
 
                 // 1. Inspect Tier 1 [T] -> Peer -> Tier 3 [A] OCR Draft enforcing Proof Honesty Law
                 vm.InspectCredentialByIdCommand.Execute("vc-godha-rifle-2026");
@@ -202,29 +330,31 @@ public sealed class FoliumSpatialShellTests
 
                 // 2. Interactive Godha Connect v1 Dual-Key Shotokan Belt VC 2.0 workbench
                 Assert.True(vm.ShotokanIsValid);
-                Assert.Equal("A. K.", vm.ShotokanVerificationResult.SafeDisplayName);
+                Assert.NotNull(vm.ShotokanVerificationResult);
+                Assert.Equal("A. K.", vm.ShotokanVerificationResult!.SafeDisplayName);
 
                 vm.RunShotokanDualKeyVerificationCommand.Execute("revoked");
                 Assert.True(vm.ShotokanIsFailed);
-                Assert.Equal(VerificationStatus.RevokedByIssuer, vm.ShotokanVerificationResult.Status);
+                Assert.Equal(VerificationStatus.RevokedByIssuer, vm.ShotokanVerificationResult!.Status);
 
                 vm.RunShotokanDualKeyVerificationCommand.Execute("tampered");
                 Assert.True(vm.ShotokanIsFailed);
-                Assert.Equal(VerificationStatus.TamperedSignatureInvalid, vm.ShotokanVerificationResult.Status);
+                Assert.Equal(VerificationStatus.TamperedSignatureInvalid, vm.ShotokanVerificationResult!.Status);
 
                 vm.RunShotokanDualKeyVerificationCommand.Execute("minor-leak");
                 Assert.True(vm.ShotokanIsFailed);
-                Assert.False(vm.ShotokanVerificationResult.MinorPrivacyCompliant);
-                Assert.Equal("A. K.", vm.ShotokanVerificationResult.SafeDisplayName);
+                Assert.False(vm.ShotokanVerificationResult!.MinorPrivacyCompliant);
+                Assert.Equal("A. K.", vm.ShotokanVerificationResult!.SafeDisplayName);
 
                 vm.RunShotokanDualKeyVerificationCommand.Execute("guardian-consent");
                 Assert.True(vm.ShotokanIsValid);
-                Assert.Equal("Arjun Krishnan", vm.ShotokanVerificationResult.SafeDisplayName);
+                Assert.Equal("Arjun Krishnan", vm.ShotokanVerificationResult!.SafeDisplayName);
 
                 // 3. Curated role views & Quick-Search filtering
                 vm.SelectCuratedView("view-godha");
                 Assert.True(vm.IsShareVisible);
-                Assert.Single(vm.ActivePresentation.DisclosedCredentials);
+                Assert.NotNull(vm.ActivePresentation);
+                Assert.Single(vm.ActivePresentation!.DisclosedCredentials);
 
                 vm.ToggleSearchPaletteCommand.Execute(null);
                 Assert.True(vm.IsSearchPaletteOpen);
@@ -824,7 +954,14 @@ public sealed class FoliumSpatialShellTests
                     restoreFromBackupCommand: noopCmd,
                     quitCommand: noopCmd);
                 var whatsNew = FoliumOnboardingOverlayFactory.BuildWhatsNewDialog(isSolid: false, onContinue: () => { }, isReducedMotion: true);
-                var settingsBackup = FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(coordinator, isSolid: false, onSaved: () => { }, onCancelled: () => { }, isReducedMotion: true);
+                var settingsBackup = FoliumOnboardingOverlayFactory.BuildBackupPreferencesSheet(
+                    coordinator,
+                    "wave37-test-passphrase-2027",
+                    isSolid: false,
+                    runBackupNowAsync: () => Task.FromResult((DateTimeOffset.UtcNow, 4096L)),
+                    onSaved: _ => { },
+                    onCancelled: () => { },
+                    isReducedMotion: true);
                 var settingsTerms = FoliumOnboardingOverlayFactory.BuildTermsReviewSheet(coordinator, isSolid: false, onClose: () => { }, isReducedMotion: true);
 
                 foreach (var (name, control) in new (string, Control)[]
@@ -920,6 +1057,230 @@ public sealed class FoliumSpatialShellTests
                 {
                     Assert.Equal(786, mobileExpanded.Width);
                     AssertNonBlankVisual(mobileExpanded, "Wave 37 Mobile 393x852 Dark Terms Expanded");
+                }
+            });
+        }
+        finally
+        {
+            if (vm is not null)
+                await vm.DisposeAsync();
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Wave38_And_Wave38_1_SplitBackFooter_LiveSettingsBackupMigration_And_TilingSafeMainWindow_Work()
+    {
+        var outDir = ResolveArtifactsParityDir();
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"folium-ui-wave38-{Guid.NewGuid():N}");
+        var stateDir = Path.Combine(tempRoot, "state");
+        var cloudTargetDir = Path.Combine(tempRoot, "CloudTarget-GoogleDrive");
+        Directory.CreateDirectory(stateDir);
+        Directory.CreateDirectory(cloudTargetDir);
+
+        const string vaultPass = "wave38-ui-workspace-passphrase-2027";
+        FoliumShellViewModel? vm = null;
+
+        try
+        {
+            // Seed an existing verified backup in cloudTargetDir with a DIFFERENT key fingerprint to verify Settings conflict sheet
+            var foreignCoord = new FoliumOnboardingCoordinator(
+                Path.Combine(tempRoot, "foreign-state"),
+                localBackupFallbackRoot: Path.Combine(tempRoot, "foreign-ws"),
+                currentAppVersion: "0.1.0");
+            using (var foreignMig = foreignCoord.CreateBackupMigrationCoordinator("foreign-key-passphrase-2027"))
+            {
+                var seedReq = foreignCoord.CreateBackupMigrationRequest(
+                    vaultPassphrase: "foreign-key-passphrase-2027",
+                    targetProvider: InnvtBackupProvider.GoogleDrive,
+                    targetCustomPath: null,
+                    targetCadence: InnvtBackupCadence.Daily,
+                    explicitTargetDirectory: cloudTargetDir,
+                    freeSpaceSafetyBufferBytes: 1024);
+                var seedRes = await foreignMig.MigrateAsync(seedReq, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Equal(InnvtBackupMigrationStatus.Succeeded, seedRes.Status);
+            }
+
+            HeadlessAvaloniaHarness.RunOnUiThread(() =>
+            {
+                static void SettleWindow(Window win)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    win.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    win.UpdateLayout();
+                }
+
+                // 1. Wave 38.1: MainWindow enforces tiling-safe defaults (MinWidth <= 480, MinHeight <= 480, CanResize=true)
+                vm = FoliumShellViewModel.CreateWithStartupGate(
+                    stateDirectory: stateDir,
+                    currentAppVersion: "0.1.0",
+                    workspaceRootDirectory: tempRoot,
+                    workspaceVaultPassphrase: vaultPass);
+                var mainWindow = new MainWindow(vm);
+                Assert.True(mainWindow.CanResize);
+                Assert.True(mainWindow.MinWidth <= 480d, $"MainWindow MinWidth {mainWindow.MinWidth} exceeds tiling-safe 480px.");
+                Assert.True(mainWindow.MinHeight <= 480d, $"MainWindow MinHeight {mainWindow.MinHeight} exceeds tiling-safe 480px.");
+                Assert.Equal(1280d, mainWindow.Width);
+                Assert.Equal(800d, mainWindow.Height);
+                Assert.True(mainWindow.ExtendClientAreaToDecorationsHint);
+
+                // 2. Wave 38 Pillar A: Onboarding Step 2 split Back footer (96x40, chevron-left) & TitleBar role on drag strip
+                var flowHost = FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
+                    vm.OnboardingCoordinator,
+                    isSolid: false,
+                    initialEnterpriseDesk: false,
+                    setEnterprisePerspective: _ => { },
+                    onCompleted: _ => { },
+                    isReducedMotion: true);
+                flowHost.CurrentStep = InnvtOnboardingStep.Backup;
+
+                var step2Win = new Window { Width = 1280, Height = 800, RequestedThemeVariant = ThemeVariant.Dark, Content = flowHost };
+                try
+                {
+                    step2Win.Show();
+                    SettleWindow(step2Win);
+
+                    var strip = flowHost.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_WindowDragStrip");
+                    Assert.Equal("TitleBar", WindowDecorationProperties.GetElementRole(strip).ToString());
+
+                    var backBtn = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_BackupBackButton");
+                    var backIcon = backBtn.GetVisualDescendants().OfType<IconView>().First(i => i.Name == "PART_BackupBackButton_Icon");
+                    var setupLaterBtn = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_SetupLaterButton");
+                    var continueBtn = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_BackupContinueButton");
+
+                    Assert.Equal("chevron-left", backIcon.IconId);
+                    Assert.True(backBtn.Bounds.Width >= 96d, $"Step 2 Back button too narrow: {backBtn.Bounds.Width:F1}");
+                    Assert.True(backBtn.Bounds.Height >= 40d, $"Step 2 Back button too short: {backBtn.Bounds.Height:F1}");
+                    Assert.True(backBtn.TranslatePoint(new Point(0, 0), flowHost)!.Value.X < setupLaterBtn.TranslatePoint(new Point(0, 0), flowHost)!.Value.X);
+                    Assert.True(setupLaterBtn.TranslatePoint(new Point(0, 0), flowHost)!.Value.X < continueBtn.TranslatePoint(new Point(0, 0), flowHost)!.Value.X);
+
+                    // Step 3 Quick Start split Back / Open Folium footer
+                    continueBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    SettleWindow(step2Win);
+                    Assert.Equal(InnvtOnboardingStep.ProductQuickStart, flowHost.CurrentStep);
+                    var qBack = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_QuickStartBackButton");
+                    var qFinish = flowHost.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_FinishButton");
+                    Assert.True(qBack.Bounds.Width >= 96d);
+                    Assert.True(qBack.TranslatePoint(new Point(0, 0), flowHost)!.Value.X < qFinish.TranslatePoint(new Point(0, 0), flowHost)!.Value.X);
+                }
+                finally
+                {
+                    step2Win.Content = null;
+                    step2Win.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                // Render Step 2 Split Back Footer Retina 2x PNG
+                var renderHost = FoliumOnboardingOverlayFactory.BuildOnboardingFlowHost(
+                    vm.OnboardingCoordinator,
+                    isSolid: false,
+                    initialEnterpriseDesk: false,
+                    setEnterprisePerspective: _ => { },
+                    onCompleted: _ => { },
+                    isReducedMotion: true);
+                renderHost.CurrentStep = InnvtOnboardingStep.Backup;
+                using (var step2Bmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    renderHost, 1280, 800, ThemeVariant.Dark, Path.Combine(outDir, "25-desktop-wave38-step2-split-back-footer-dark-2x.png")))
+                {
+                    Assert.Equal(2560, step2Bmp.Width);
+                    AssertNonBlankVisual(step2Bmp, "Wave 38 Desktop Step 2 Split Back Footer");
+                }
+
+                // 3. Wave 38 Pillar B: Live Settings Backup Destination View + Migration Conflict Sheet + Overwrite
+                vm.CompleteFirstRunOnboarding(new InnvtOnboardingCompletionArgs(
+                    InnvtBackupProvider.LocalOnly, null, InnvtBackupCadence.Daily, TermsAccepted: true));
+                vm.SelectSection("vault");
+
+                var settingsView = FoliumOnboardingOverlayFactory.CreateBackupDestinationSettingsView(
+                    vm.OnboardingCoordinator,
+                    vaultPass,
+                    isSolid: false,
+                    runBackupNowAsync: () => vm.RunEncryptedBackupNowAsync(),
+                    onMigrationCompleted: res => vm.HandleBackupMigrationCompleted(res),
+                    isReducedMotion: true,
+                    openPickerInitially: true);
+
+                var settingsWin = new Window { Width = 960, Height = 820, RequestedThemeVariant = ThemeVariant.Dark, Content = settingsView };
+                try
+                {
+                    settingsWin.Show();
+                    SettleWindow(settingsWin);
+
+                    static T WaitPumpingUiThread<T>(Task<T> task)
+                    {
+                        var deadline = DateTime.UtcNow.AddSeconds(15);
+                        while (!task.IsCompleted)
+                        {
+                            Dispatcher.UIThread.RunJobs();
+                            if (DateTime.UtcNow > deadline)
+                                throw new TimeoutException("Timed out waiting for async UI migration task.");
+                            Thread.Sleep(10);
+                        }
+
+                        Dispatcher.UIThread.RunJobs();
+                        return task.GetAwaiter().GetResult();
+                    }
+
+                    using var migCoord = vm.OnboardingCoordinator.CreateBackupMigrationCoordinator(vaultPass);
+                    var req = vm.OnboardingCoordinator.CreateBackupMigrationRequest(
+                        vaultPassphrase: vaultPass,
+                        targetProvider: InnvtBackupProvider.GoogleDrive,
+                        targetCustomPath: null,
+                        targetCadence: InnvtBackupCadence.Daily,
+                        explicitTargetDirectory: cloudTargetDir,
+                        freeSpaceSafetyBufferBytes: 1024);
+
+                    var conflictRes = WaitPumpingUiThread(settingsView.RunMigrationAsync(migCoord, req));
+                    SettleWindow(settingsWin);
+
+                    Assert.Equal(InnvtBackupMigrationStatus.TargetBackupConflict, conflictRes.Status);
+                    Assert.True(settingsView.MigrationSheet.IsOpen);
+                    Assert.Equal(InnvtBackupMigrationSheetMode.ConflictResolution, settingsView.MigrationSheet.Mode);
+                    Assert.False(settingsView.MigrationSheet.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ConflictRestoreButton").IsEnabled);
+
+                    // Overwrite via ConflictResolution completes migration cleanly
+                    var overwriteRes = WaitPumpingUiThread(settingsView.RunMigrationAsync(
+                        migCoord,
+                        req with { ConflictResolution = InnvtBackupTargetConflictResolution.OverwriteTargetWithCurrent }));
+                    SettleWindow(settingsWin);
+
+                    Assert.Equal(InnvtBackupMigrationStatus.Succeeded, overwriteRes.Status);
+                    Assert.False(settingsView.MigrationSheet.IsOpen);
+                    Assert.Equal(InnvtBackupProvider.GoogleDrive, settingsView.ActiveProvider);
+                    Assert.Equal(InnvtBackupProvider.GoogleDrive, vm.OnboardingCoordinator.CurrentState.BackupProvider);
+
+                    // Post-Show IsReducedMotion toggle preserves ControlTheme stability
+                    var changeBtn = settingsView.GetVisualDescendants().OfType<Button>().First(b => b.Name == "PART_ChangeDestinationButton");
+                    var initialTheme = changeBtn.Theme;
+                    settingsView.IsReducedMotion = false;
+                    SettleWindow(settingsWin);
+                    settingsView.IsReducedMotion = true;
+                    SettleWindow(settingsWin);
+                    Assert.Same(initialTheme, changeBtn.Theme);
+                }
+                finally
+                {
+                    settingsWin.Content = null;
+                    settingsWin.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                // Render Wave 38 Settings Backup Picker Retina 2x PNG
+                var pickerRender = FoliumOnboardingOverlayFactory.CreateBackupDestinationSettingsView(
+                    vm.OnboardingCoordinator,
+                    vaultPass,
+                    isSolid: false,
+                    runBackupNowAsync: () => vm.RunEncryptedBackupNowAsync(),
+                    isReducedMotion: true,
+                    openPickerInitially: true);
+                using (var pickerBmp = HeadlessAvaloniaHarness.RenderRetina2xToPng(
+                    new Border { Padding = new Thickness(24), Child = pickerRender },
+                    960, 820, ThemeVariant.Dark, Path.Combine(outDir, "26-desktop-wave38-settings-backup-picker-dark-2x.png")))
+                {
+                    Assert.Equal(1920, pickerBmp.Width);
+                    AssertNonBlankVisual(pickerBmp, "Wave 38 Settings Backup Destination Picker");
                 }
             });
         }

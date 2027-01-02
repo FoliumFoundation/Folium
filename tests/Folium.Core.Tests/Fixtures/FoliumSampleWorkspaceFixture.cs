@@ -2,17 +2,17 @@
 // Copyright 2026 Folium / Innvt contributors.
 
 using System.Collections.Immutable;
-using System.Security.Cryptography;
 using System.Text;
 using Folium.Core.Crypto;
 using Folium.Core.Domain;
+using Folium.Core.Services;
 
-namespace Folium.Core.Services;
+namespace Folium.Core.Tests.Fixtures;
 
 /// <summary>
-/// Deterministic cryptographically signed sample portfolio, Godha championship proofs,
-/// peer co-signed artifacts, self-declared [A] draft, and Enterprise batch audit fixtures.
-/// Every Tier 1 [T] and Tier 2 Peer credential carries real verifiable Ed25519 signatures.
+/// Test-only deterministic cryptographically signed portfolio, championship proof,
+/// peer co-signed artifact, self-declared [A] draft, and Enterprise batch audit fixtures.
+/// Strictly confined to test assemblies — NEVER shipped or seeded into production user workspaces.
 /// </summary>
 public sealed class FoliumSampleWorkspaceFixture
 {
@@ -49,7 +49,6 @@ public sealed class FoliumSampleWorkspaceFixture
 
         var degreePdfBytes = Encoding.UTF8.GetBytes("%PDF-1.7 IITM Verified Degree Certificate · Ananya Krishnan · B.Tech CSE 2026");
 
-        // 1. Tier 1 [T]: IIT Madras B.Tech CSE Degree via W3C VC 2.0 + DigiLocker Local Privacy Bridge
         var degreeVc = engine.MintSignedCredential(
             credentialId: "vc-iitm-btech-2026",
             issuerName: "IIT Madras · Office of the Registrar",
@@ -74,7 +73,6 @@ public sealed class FoliumSampleWorkspaceFixture
             statusListId: uniStatusList.StatusListId,
             statusListIndex: 14209);
 
-        // 2. Tier 1 [T]: Godha Championship Podium Proof
         var godhaVc = engine.ImportGodhaChampionshipProof(
             credentialId: "vc-godha-rifle-2026",
             federationName: "Kerala State Rifle Association (Godha)",
@@ -86,7 +84,6 @@ public sealed class FoliumSampleWorkspaceFixture
             statusListId: godhaStatusList.StatusListId,
             statusListIndex: 312);
 
-        // 3. Tier 2 Peer Co-Signed: Distributed Consensus Capstone Artifact
         var peerVc = engine.MintSignedCredential(
             credentialId: "vc-peer-raft-capstone-2026",
             issuerName: "Dr. Raghav Menon (Thesis Advisor)",
@@ -107,7 +104,6 @@ public sealed class FoliumSampleWorkspaceFixture
             artifactBytes: Encoding.UTF8.GetBytes("git-tree-sha256:7f3d9a1-lock-free-raft-consensus-rust"),
             peerRelationship: "Thesis Advisor");
 
-        // 4. Tier 3 [A]: Self-Declared Local OCR Draft (STRICTLY UNVERIFIED!)
         var draftVc = engine.CreateSelfDeclaredDraft(
             credentialId: "draft-ocr-embedded-rust-2026",
             holderDid: holderKeys.DidKey,
@@ -120,7 +116,6 @@ public sealed class FoliumSampleWorkspaceFixture
                 ["ocrEngine"] = ("Local OCR Model", "Ava Core PaddleOCR-VL / Patram1.5 (Offline)", false),
             });
 
-        // Enterprise Batch Candidates (including 1 clean, 1 mixed with [A] draft, and 1 intentionally tampered 1-byte bundle!)
         var vikramVc = engine.MintSignedCredential(
             credentialId: "vc-vikram-nit-2025",
             issuerName: "NIT Surathkal Registrar",
@@ -150,7 +145,6 @@ public sealed class FoliumSampleWorkspaceFixture
             title: "PLC Safety Workshop (Unverified Self-Declared Draft)",
             summary: "Awaiting institute co-signature.");
 
-        // Tampered candidate bundle #419: altered Title after signing!
         var tamperedVc = vikramVc with
         {
             CredentialId = "vc-tampered-419",

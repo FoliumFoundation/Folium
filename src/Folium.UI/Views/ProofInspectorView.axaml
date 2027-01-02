@@ -6,36 +6,50 @@
   <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Spacing="12" Margin="4,0,4,16">
 
-      <!-- Interactive Proof Selector Strip -->
-      <Border Classes="folium-card-compact">
-        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <TextBlock Text="INSPECT PROOF:" FontSize="10.5" FontWeight="SemiBold"
-                     Foreground="{DynamicResource FoliumPlatinumTextBrush}"
-                     VerticalAlignment="Center" Margin="0,0,10,4" />
-          <Button Classes="subtle compact" Content="IITM Degree [T]" Margin="0,0,6,4"
-                  Command="{Binding InspectCredentialByIdCommand}" CommandParameter="vc-iitm-btech-2026"
-                  AutomationProperties.Name="Inspect IIT Madras Degree Credential" />
-          <Button Classes="subtle compact" Content="Godha Rifle [T]" Margin="0,0,6,4"
-                  Command="{Binding InspectCredentialByIdCommand}" CommandParameter="vc-godha-rifle-2026"
-                  AutomationProperties.Name="Inspect Godha Championship Credential" />
-          <Button Classes="subtle compact" Content="Raft Peer" Margin="0,0,6,4"
-                  Command="{Binding InspectCredentialByIdCommand}" CommandParameter="vc-peer-raft-capstone-2026"
-                  AutomationProperties.Name="Inspect Peer Co-Signed Raft Credential" />
-          <Button Classes="subtle compact" Content="OCR Draft [A]" Margin="0,0,12,4"
-                  Command="{Binding InspectCredentialByIdCommand}" CommandParameter="draft-ocr-embedded-rust-2026"
-                  AutomationProperties.Name="Inspect Unverified Self-Declared OCR Draft" />
-          <Button Classes="subtle compact" Content="Simulate 1-Byte Tamper" Margin="0,0,6,4"
-                  Command="{Binding SimulateSelectedCredentialTamperCommand}"
-                  IsVisible="{Binding !SelectedIsSelfDeclaredDraft}"
-                  AutomationProperties.Name="Simulate 1-Byte Payload Tamper Check" />
-          <Button Classes="primary compact" Content="Restore Authentic Proof" Margin="0,0,0,4"
-                  Command="{Binding RestoreSelectedCredentialVerificationCommand}"
-                  IsVisible="{Binding IsSelectedCredentialTamperSimulated}"
-                  AutomationProperties.Name="Restore Authentic Cryptographic Proof" />
-        </WrapPanel>
+      <!-- Clean Empty State when no credential is imported yet -->
+      <Border Classes="folium-card" IsVisible="{Binding !HasSelectedCredential}">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Cryptographic Proof Inspector" FontSize="18" FontWeight="SemiBold" />
+          <TextBlock Text="No credential selected yet. Import a signed W3C VC 2.0, OpenBadges 3.0, or local draft into your Genuine Portfolio to inspect its 5-step Ed25519 + ML-DSA-87 + SHA-256 verification chain."
+                     FontSize="12.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+        </StackPanel>
       </Border>
 
-      <Grid ColumnDefinitions="1.3*,*" ColumnSpacing="14">
+      <!-- Interactive Proof Selector Strip (when credentials exist) -->
+      <Border Classes="folium-card-compact" IsVisible="{Binding HasSelectedCredential}">
+        <StackPanel Spacing="8">
+          <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="INSPECT PROOF:" FontSize="10.5" FontWeight="SemiBold"
+                       Foreground="{DynamicResource FoliumPlatinumTextBrush}"
+                       VerticalAlignment="Center" Margin="0,0,10,4" />
+            <Button Classes="subtle compact" Content="Simulate 1-Byte Tamper" Margin="0,0,6,4"
+                    Command="{Binding SimulateSelectedCredentialTamperCommand}"
+                    IsVisible="{Binding !SelectedIsSelfDeclaredDraft}"
+                    AutomationProperties.Name="Simulate 1-Byte Payload Tamper Check" />
+            <Button Classes="primary compact" Content="Restore Authentic Proof" Margin="0,0,0,4"
+                    Command="{Binding RestoreSelectedCredentialVerificationCommand}"
+                    IsVisible="{Binding IsSelectedCredentialTamperSimulated}"
+                    AutomationProperties.Name="Restore Authentic Cryptographic Proof" />
+          </WrapPanel>
+          <ItemsControl ItemsSource="{Binding PortfolioCredentials}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Classes="subtle compact" Content="{Binding Title}" Margin="0,0,6,4"
+                        Command="{Binding DataContext.InspectCredentialByIdCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        CommandParameter="{Binding CredentialId}"
+                        AutomationProperties.Name="{Binding Title}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <Grid ColumnDefinitions="1.3*,*" ColumnSpacing="14" IsVisible="{Binding HasSelectedCredential}">
 
         <!-- Left: Canonical Credential Subject & SHA-256 Artifact Anchor (D03) -->
         <Border Classes="folium-card">
@@ -97,11 +111,11 @@
           </StackPanel>
         </Border>
 
-        <!-- Right Drawer: 5-Step Deterministic Offline Cryptographic Verification Chain -->
+        <!-- Right Drawer: 5-Step Deterministic Local Cryptographic Verification Chain -->
         <Border Grid.Column="1" Classes="folium-card">
           <StackPanel Spacing="12">
             <TextBlock Text="Cryptographic Verification Chain" FontSize="16.5" FontWeight="SemiBold" />
-            <TextBlock Text="Deterministic Ed25519 + SHA-256 + W3C Bitstring audit executed 100% locally offline."
+            <TextBlock Text="Deterministic Ed25519 + SHA-256 + W3C Bitstring audit executed locally on your device."
                        FontSize="12" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" TextWrapping="Wrap" />
 
             <ItemsControl ItemsSource="{Binding SelectedVerificationChain.Steps}">

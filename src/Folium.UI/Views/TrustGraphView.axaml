@@ -13,7 +13,15 @@
         </StackPanel>
       </Border>
 
-      <ItemsControl ItemsSource="{Binding TrustedPeers}">
+      <Border Classes="folium-card-compact" IsVisible="{Binding !HasTrustedPeers}">
+        <StackPanel Spacing="6">
+          <TextBlock Text="No verified connections yet" FontSize="15" FontWeight="SemiBold" />
+          <TextBlock Text="Complete a mutual did:key QR handshake or co-sign a shared work artifact to add a proof-grounded connection."
+                     FontSize="12.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <ItemsControl ItemsSource="{Binding TrustedPeers}" IsVisible="{Binding HasTrustedPeers}">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
             <Border Classes="folium-card-compact" Margin="0,0,0,10">

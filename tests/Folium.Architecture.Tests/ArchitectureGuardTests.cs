@@ -257,9 +257,9 @@ public sealed class ArchitectureGuardTests
         Assert.Contains("DeriveKeyArgon2id", vaultStore, StringComparison.Ordinal);
         Assert.DoesNotContain("SHA256.HashData", vaultStore, StringComparison.Ordinal);
 
-        // Wave 33 dual-mode adoption (LocalSource + OpenSource fallback)
+        // Wave 33/38 dual-mode adoption (LocalSource + OpenSource fallback)
         Assert.Contains("InnvtOnboardingFlowHost", overlayFactory, StringComparison.Ordinal);
-        Assert.Contains("InnvtBackupPreferenceStep", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("InnvtBackupDestinationSettingsView", overlayFactory, StringComparison.Ordinal);
         Assert.Contains("InnvtWhatsNewDialog", overlayFactory, StringComparison.Ordinal);
         Assert.Contains("InnvtOssOnboardingView", overlayFactory, StringComparison.Ordinal);
         Assert.Contains("Innvt.Framework.Contracts.Avalonia", dirPackages, StringComparison.Ordinal);
@@ -408,5 +408,64 @@ public sealed class ArchitectureGuardTests
         Assert.DoesNotContain("Private & Offline", onboardingContent, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("100% offline", onboardingContent, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("never uses servers", onboardingContent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Wave38_And_Wave38_1_BackupMigration_TilingDefaults_PublicDragHelper_And_ZeroSampleDataInSrc_Are_Enforced()
+    {
+        var appRoot = ResolveAppRoot();
+        var mainWindowAxaml = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Desktop", "MainWindow.axaml"));
+        var mainWindowCs = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Desktop", "MainWindow.axaml.cs"));
+        var overlayFactory = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Features", "Onboarding", "FoliumOnboardingOverlayFactory.cs"));
+        var transferAdapter = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.Infrastructure", "Storage", "FoliumBackupSnapshotTransferAdapter.cs"));
+        var keyVaultViewCs = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "Views", "KeyVaultSettingsView.axaml.cs"));
+        var shellVm = File.ReadAllText(Path.Combine(appRoot, "src", "Folium.UI", "ViewModels", "FoliumShellViewModel.cs"));
+
+        // Wave 38.1: Tiling-safe MainWindow defaults (MinHeight <= 480) & public InnvtOverlayDragHelper (zero duplicate private helpers)
+        Assert.Contains("InnvtWindowChrome.ApplyDesktopWindowDefaults", mainWindowCs, StringComparison.Ordinal);
+        Assert.Contains("MinHeight=\"480\"", mainWindowAxaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("MinHeight=\"600\"", mainWindowAxaml, StringComparison.Ordinal);
+        Assert.Contains("InnvtOverlayDragHelper.CreateWindowDragStrip", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("InnvtOverlayDragHelper.AttachBackdropWindowDrag", overlayFactory, StringComparison.Ordinal);
+        Assert.DoesNotContain("CreateOverlayWindowDragStrip", overlayFactory, StringComparison.Ordinal);
+        Assert.DoesNotContain("AttachEmptyBackdropDrag", overlayFactory, StringComparison.Ordinal);
+
+        // Wave 38: Live backup destination switching adapter (SQLCipher DELETE journal + read-only integrity_check) + Settings view + crash recovery
+        Assert.Contains("IBackupSnapshotTransferAdapter", transferAdapter, StringComparison.Ordinal);
+        Assert.Contains("IInnvtContractBackupSnapshotTransferAdapter", transferAdapter, StringComparison.Ordinal);
+        Assert.Contains("PRAGMA journal_mode = DELETE;", transferAdapter, StringComparison.Ordinal);
+        Assert.Contains("PRAGMA integrity_check;", transferAdapter, StringComparison.Ordinal);
+        Assert.Contains("InnvtBackupDestinationSettingsView", overlayFactory, StringComparison.Ordinal);
+        Assert.Contains("CreateBackupDestinationSettingsView", keyVaultViewCs, StringComparison.Ordinal);
+        Assert.Contains("RecoverInterruptedBackupMigrationAsync", shellVm, StringComparison.Ordinal);
+
+        // Human Zero-Sample-Workspace Rule: ZERO sample/demo persona or pre-seeded workspace fixtures anywhere in src/
+        Assert.False(File.Exists(Path.Combine(appRoot, "src", "Folium.Core", "Services", "FoliumSampleCorpus.cs")));
+        string[] forbiddenSampleTokens =
+        [
+            "FoliumSampleWorkspaceFixture",
+            "Ananya Krishnan",
+            "Zenith Systems India",
+            "IIT Madras",
+            "CS22B048",
+            "Dr. Raghav Menon",
+            "Try Sample",
+        ];
+        var violations = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(appRoot, "src"), "*.*", SearchOption.AllDirectories))
+        {
+            var ext = Path.GetExtension(file);
+            if (ext is not (".cs" or ".axaml"))
+                continue;
+            var rel = Path.GetRelativePath(appRoot, file);
+            var text = File.ReadAllText(file);
+            foreach (var token in forbiddenSampleTokens)
+            {
+                if (text.Contains(token, StringComparison.OrdinalIgnoreCase))
+                    violations.Add($"{rel} contains forbidden production sample token '{token}'");
+            }
+        }
+
+        Assert.Empty(violations);
     }
 }

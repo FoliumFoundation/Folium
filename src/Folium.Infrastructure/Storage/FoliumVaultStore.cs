@@ -74,6 +74,7 @@ public sealed class FoliumVaultStore : IFoliumVaultStore
 {
     public const string KdfSchema = "folium.vault-kdf.v1";
     public const string KdfAlgorithm = "argon2id";
+    public const string KdfDomainPrefix = "folium-proof-vault-v2:";
     public const int Argon2idMemoryKiB = 65536;
     public const int Argon2idIterations = 3;
     public const int Argon2idParallelism = 1;
@@ -292,7 +293,7 @@ public sealed class FoliumVaultStore : IFoliumVaultStore
         int iterations,
         int parallelism)
     {
-        var domainPassphraseBytes = Encoding.UTF8.GetBytes($"folium-proof-vault-v2:{passphrase}");
+        var domainPassphraseBytes = Encoding.UTF8.GetBytes($"{KdfDomainPrefix}{passphrase}");
         try
         {
             return _crypto.DeriveKeyArgon2id(

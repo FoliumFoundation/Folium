@@ -11,14 +11,14 @@
         <StackPanel Spacing="8">
           <WrapPanel Orientation="Horizontal">
             <Border Classes="folium-chip-teal" Margin="0,0,8,0">
-              <TextBlock Text="ENTERPRISE ORG DID VERIFIED" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
+              <TextBlock Text="ENTERPRISE VERIFICATION DESK" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
             </Border>
             <Border Classes="folium-chip-platinum">
               <TextBlock Text="ZERO RAW GOVT IDs STORED · ZERO AI BLACK-BOX SCORES" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FoliumPlatinumTextBrush}" />
             </Border>
           </WrapPanel>
-          <TextBlock Text="Zenith Systems India — Hiring Verification &amp; Credential Issuer Desk" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" />
-          <TextBlock Text="Instant offline Ed25519 batch candidate verification, tamper quarantine, W3C VC 2.0 minting, and privacy-preserving Bitstring Status List revocation."
+          <TextBlock Text="Organization Hiring Verification &amp; Credential Issuer Desk" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock Text="Instant local Ed25519 + ML-DSA-87 batch candidate verification, tamper quarantine, W3C VC 2.0 minting, and privacy-preserving Bitstring Status List revocation."
                      FontSize="12.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
         </StackPanel>
       </Border>
@@ -29,14 +29,22 @@
         <Border Classes="folium-card">
           <StackPanel Spacing="12">
             <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="Candidate Batch Proof Audit (Verified Locally Offline)" FontSize="15.5" FontWeight="SemiBold" />
-              <Border Grid.Column="1" Classes="folium-chip-teal">
+              <TextBlock Text="Candidate Batch Proof Audit (Verified Locally)" FontSize="15.5" FontWeight="SemiBold" />
+              <Border Grid.Column="1" Classes="folium-chip-teal" IsVisible="{Binding HasEnterpriseAudit}">
                 <TextBlock Text="{Binding EnterpriseAudit.TotalElapsedMilliseconds, StringFormat='{}{0} ms LOCAL'}"
                            FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
               </Border>
             </Grid>
 
-            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="10">
+            <Border Classes="folium-card-compact" IsVisible="{Binding !HasEnterpriseAudit}">
+              <StackPanel Spacing="6">
+                <TextBlock Text="No candidate presentations loaded" FontSize="14.5" FontWeight="SemiBold" />
+                <TextBlock Text="Import candidate W3C VC 2.0 bundles or scan a holder-signed QR presentation to run deterministic local batch proof verification with zero raw government ID storage."
+                           FontSize="12" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="10" IsVisible="{Binding HasEnterpriseAudit}">
               <Border Classes="folium-card-verified">
                 <StackPanel Spacing="2">
                   <TextBlock Text="{Binding EnterpriseAudit.CleanVerifiedPassCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" />
@@ -63,7 +71,7 @@
               </Border>
             </Grid>
 
-            <ItemsControl ItemsSource="{Binding EnterpriseCandidates}">
+            <ItemsControl ItemsSource="{Binding EnterpriseCandidates}" IsVisible="{Binding HasEnterpriseAudit}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
                   <Border Classes="folium-card-compact" Margin="0,0,0,10">
@@ -96,11 +104,11 @@
           </StackPanel>
         </Border>
 
-        <!-- Right: Godha Connect v1 Dual-Key Shotokan Belt Verifier + Issuer & Bitstring Registry -->
+        <!-- Right: Dual-Key Composite W3C VC 2.0 Verifier + MemKernel [A] Isolation -->
         <Border Grid.Column="1" Classes="folium-card">
           <StackPanel Spacing="12">
-            <TextBlock Text="Godha Connect v1 · Dual-Key Shotokan VC 2.0" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
-            <TextBlock Text="7-step offline verifier for shotokan-karate-kyu-dan-v1 + did:web + W3C Bitstring + DPDP Act 2023 minor (&lt;18) InitialsOnly."
+            <TextBlock Text="Dual-Key Composite W3C VC 2.0 Verifier" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Text="Deterministic Ed25519 + NIST FIPS 204 ML-DSA-87 verifier with did:web key pinning, W3C Bitstring Status List revocation, and DPDP Act 2023 minor (&lt;18) InitialsOnly enforcement."
                        FontSize="11.5" Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
 
             <Border Classes="folium-card-compact">
@@ -114,13 +122,17 @@
                     <TextBlock Text="{Binding ShotokanVerdictBadge}" FontSize="10" FontWeight="SemiBold"
                                Foreground="{DynamicResource FoliumRevokedBrush}" />
                   </Border>
+                  <Border Classes="folium-chip-platinum" IsVisible="{Binding !HasShotokanWorkbench}">
+                    <TextBlock Text="{Binding ShotokanVerdictBadge}" FontSize="10" FontWeight="SemiBold"
+                               Foreground="{DynamicResource FoliumPlatinumTextBrush}" />
+                  </Border>
                 </Panel>
                 <TextBlock Text="{Binding ShotokanScenarioSummary}" FontSize="11.5"
                            Foreground="{DynamicResource FoliumMutedTextBrush}" TextWrapping="Wrap" />
-                <WrapPanel Orientation="Horizontal">
+                <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasShotokanWorkbench}">
                   <Button Classes="subtle compact" Content="Valid Dual-Key" Margin="0,0,6,6"
                           Command="{Binding RunShotokanDualKeyVerificationCommand}" CommandParameter="valid"
-                          AutomationProperties.Name="Verify Valid Dual-Key Shotokan Belt Credential" />
+                          AutomationProperties.Name="Verify Valid Dual-Key Credential" />
                   <Button Classes="subtle compact" Content="Revoke #42" Margin="0,0,6,6"
                           Command="{Binding RunShotokanDualKeyVerificationCommand}" CommandParameter="revoked"
                           AutomationProperties.Name="Test W3C Bitstring Status List Revocation" />
@@ -134,13 +146,6 @@
                           Command="{Binding RunShotokanDualKeyVerificationCommand}" CommandParameter="guardian-consent"
                           AutomationProperties.Name="Test Revocable Guardian Consent Mode" />
                 </WrapPanel>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="folium-card-compact">
-              <StackPanel Spacing="3">
-                <TextBlock Text="Employment Tenure VC 2.0 &amp; Bitstring Status" FontSize="13.5" FontWeight="SemiBold" />
-                <TextBlock Text="312 active · Ed25519 #hr-key-2026 · Zero issuer phone-home tracking" FontSize="11" Foreground="{DynamicResource InnvtBrandAccentTextBrush}" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
 

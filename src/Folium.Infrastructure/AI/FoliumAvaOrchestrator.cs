@@ -151,11 +151,13 @@ public sealed class FoliumAvaOrchestrator : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetRolePrompt);
         var brief = await _memKernel.BuildPortfolioBriefAsync(targetRolePrompt, tokenBudget: 1024, ct).ConfigureAwait(false);
+        var verifiedSummary = brief.ToolFacts.Length > 0
+            ? string.Join(", ", brief.ToolFacts.Take(3).Select(static f => f.Key))
+            : "No verified issuer proofs [T] imported yet — import a signed W3C VC 2.0 or OpenBadges 3.0 credential first.";
         var reply =
             $"Grounded locally via MemKernel ({brief.UserRules.Length} [U] disclosure policies, {brief.ToolFacts.Length} [T] verified issuer proofs, {brief.AssistantNotes.Length} [A] quarantined drafts).\n\n" +
             $"Role Curation for \"{targetRolePrompt.Trim()}\":\n" +
-            "• Include Verified Issuer Proofs [T]: IIT Madras B.Tech CSE VC 2.0 + Godha 1st Place 10m Air Rifle Scorecard.\n" +
-            "• Include Peer Co-Signed Artifact: Raft Consensus Storage Engine (SHA-256 commit anchored).\n" +
+            $"• Verified Issuer Proofs [T]: {verifiedSummary}\n" +
             "• Privacy Lock [U]: Keep Aadhaar, PAN, DOB, Roll No. & full marks excluded; keep Local OCR Draft [A] out of cryptographic bundle until signed.";
 
         var guard = FoliumProofHonestyGuard.AuditFreeText(reply, "AskAvaCurationReply");
